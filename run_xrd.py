@@ -9,6 +9,7 @@ from export.origin_export import save_figure_bundle
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path(__file__).resolve().parent / ".mplconfig"))
 
+from core.xrd import SNIP_DEFAULT_HALF_WINDOW
 from core.xrd_service import XRDConfig, execute, write_xrd_record
 from export.provenance import artifact_hashes, figure_provenance
 from plotting.style import PlotStyle, plt
@@ -20,6 +21,7 @@ XRD_VALIDATION_NOTE = "pending external XRD reference"
 def analyze(path, *, output="output", name=None, two_theta_column=None, intensity_column=None,
             header_row=0, encoding=None, delimiter=None, wavelength_angstrom=None, k_factor=0.9,
             background_mode="none", background_left=(10.0, 20.0), background_right=(70.0, 80.0),
+            snip_half_window=SNIP_DEFAULT_HALF_WINDOW,
             min_prominence_relative=0.05, min_distance_deg=0.1, smoothing_points=5,
             fit_peaks=True, instrument_mode="none", instrument_fwhm_deg=0.0,
             instrument_file=None, reference_path=None, auto_phase_match=True,
@@ -32,7 +34,7 @@ def analyze(path, *, output="output", name=None, two_theta_column=None, intensit
                        header_row=header_row, encoding=encoding, delimiter=delimiter,
                        wavelength_angstrom=wavelength_angstrom, k_factor=k_factor,
                        background_mode=background_mode, background_left=background_left,
-                       background_right=background_right,
+                       background_right=background_right, snip_half_window=snip_half_window,
                        min_prominence_relative=min_prominence_relative,
                        min_distance_deg=min_distance_deg, smoothing_points=smoothing_points,
                        fit_peaks=fit_peaks, instrument_mode=instrument_mode,
@@ -87,7 +89,9 @@ def main():
     parser.add_argument("--wavelength", type=float,
                         help="X 射线波长 Å；Bruker RAW4 未指定时使用文件头 ActuallyUsedLambda")
     parser.add_argument("--k-factor", type=float, default=0.9)
-    parser.add_argument("--background", default="none", choices=["none", "linear"])
+    parser.add_argument("--background", default="none", choices=["none", "linear", "snip"])
+    parser.add_argument("--snip-half-window", type=int, default=SNIP_DEFAULT_HALF_WINDOW,
+                        help="SNIP 背景半窗口（采样点），仅在 --background snip 时使用")
     parser.add_argument("--background-left", type=float, nargs=2, default=[10.0, 20.0], metavar=("LOW", "HIGH"))
     parser.add_argument("--background-right", type=float, nargs=2, default=[70.0, 80.0], metavar=("LOW", "HIGH"))
     parser.add_argument("--min-prominence", type=float, default=0.05)
@@ -119,7 +123,7 @@ def main():
                 encoding=args.encoding, delimiter=args.delimiter,
                 wavelength_angstrom=args.wavelength, k_factor=args.k_factor,
                 background_mode=args.background, background_left=tuple(args.background_left),
-                background_right=tuple(args.background_right),
+                background_right=tuple(args.background_right), snip_half_window=args.snip_half_window,
                 min_prominence_relative=args.min_prominence, min_distance_deg=args.min_distance,
                 smoothing_points=args.smoothing, fit_peaks=args.fit_peaks,
                 instrument_mode=args.instrument, instrument_fwhm_deg=args.instrument_fwhm,

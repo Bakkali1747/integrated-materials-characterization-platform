@@ -194,12 +194,18 @@ def run_smoke(app, output):
                 x_measurement = window.workspace.add_measurement("xrd", [xrd_path], instrument="XRD")
                 window.workspace.start_measurement_xrd_analysis()
                 window.xrd.output.setText(str(output / "xrd-analysis"))
+                window.xrd.background.setCurrentIndex(window.xrd.background.findData("snip"))
+                window.xrd.snip_half_window.setValue(35)
                 window.xrd.start_analysis()
                 phase = "xrd"
             elif phase == "xrd":
                 if not window.xrd.completed:
                     raise RuntimeError(window.xrd.error.text() or "XRD 分析失败")
                 peaks = window.xrd.completed["metrics"]["peaks"]
+                background = window.xrd.completed["metrics"]["background"]
+                if background.get("mode") != "snip" or background.get("half_window_points") != 35:
+                    raise RuntimeError("XRD SNIP 背景设置未传入分析运行")
+                report["xrd_background"] = background
                 if not peaks:
                     raise RuntimeError("XRD 未检测到峰")
                 x_runs = workspace_repository.list_analysis_runs(

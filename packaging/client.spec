@@ -20,6 +20,7 @@ datas += [(str(root / 'docs/optimizations.md'), 'docs')]
 datas += [(str(root / 'docs/report.md'), 'docs')]
 datas += [(str(root / 'docs/sparameters.md'), 'docs')]
 datas += [(str(root / 'docs/workspace.md'), 'docs')]
+datas += [(str(root / 'docs/xrd.md'), 'docs')]
 datas += collect_data_files('docx')
 datas += collect_data_files('reportlab')
 for package in ('numpy', 'pandas', 'matplotlib', 'openpyxl', 'xlrd', 'PySide6', 'PySide6_Essentials',

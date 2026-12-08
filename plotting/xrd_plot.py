@@ -20,9 +20,10 @@ def plot_xrd_pattern(table, analysis, style=None, *, compact=False):
     raw = table["intensity"].to_numpy(dtype=float)
     axes.plot(x, raw, color="#475569", lw=style.linewidth, label="observed")
     background = analysis.get("background") or {}
-    if background.get("mode") == "linear":
+    background_label = {"linear": "linear background", "snip": "SNIP background"}.get(background.get("mode"))
+    if background_label:
         axes.plot(x, table["background"].to_numpy(dtype=float), color=COLORBLIND[1], lw=1.0,
-                  ls="--", label="linear background")
+                  ls="--", label=background_label)
     peaks = analysis.get("peaks") or []
     if peaks:
         axes.plot([peak["two_theta_deg"] for peak in peaks],

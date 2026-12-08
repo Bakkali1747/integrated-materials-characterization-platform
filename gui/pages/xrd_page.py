@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
     QTextBrowser,
 )
 
-from core.xrd import inspect_xrd_table, read_xrd, suggest_xrd_columns
+from core.xrd import SNIP_DEFAULT_HALF_WINDOW, SNIP_MAX_HALF_WINDOW, inspect_xrd_table, read_xrd, suggest_xrd_columns
 from core.xrd_service import XRDConfig
 from gui.controllers.analysis_controller import ROOT
 from gui.controllers.xrd_controller import (
@@ -154,20 +155,26 @@ class XrdPage(TaskPage):
         self.background = QComboBox()
         self.background.addItem("不扣除背景", "none")
         self.background.addItem("左右高角线性背景", "linear")
+        self.background.addItem("SNIP 自动背景", "snip")
         self.left_low = self._window_spin(10.0)
         self.left_high = self._window_spin(20.0)
         self.right_low = self._window_spin(70.0)
         self.right_high = self._window_spin(80.0)
+        self.snip_half_window = QSpinBox()
+        self.snip_half_window.setRange(1, SNIP_MAX_HALF_WINDOW)
+        self.snip_half_window.setValue(SNIP_DEFAULT_HALF_WINDOW)
+        self.snip_half_window.setSuffix(" 点")
+        self.snip_half_window.setToolTip("SNIP 半窗口对应的角宽约为点数 × 扫描步长。宽峰可能需要更大的窗口。")
+        self.linear_background_fields = (QLabel("左窗口"), self.left_low, self.left_high,
+                                         QLabel("右窗口"), self.right_low, self.right_high)
+        self.snip_background_fields = (QLabel("半窗口"), self.snip_half_window)
         self.background.currentIndexChanged.connect(self._toggle_background)
         row = QHBoxLayout()
         row.addWidget(QLabel("背景"))
         row.addWidget(self.background)
-        row.addWidget(QLabel("左窗口"))
-        row.addWidget(self.left_low)
-        row.addWidget(self.left_high)
-        row.addWidget(QLabel("右窗口"))
-        row.addWidget(self.right_low)
-        row.addWidget(self.right_high)
+        for field in (*self.linear_background_fields, *self.snip_background_fields):
+            row.addWidget(field)
+        row.addStretch()
         self._toggle_background()
         self.layout.addLayout(row)
 
@@ -251,9 +258,11 @@ class XrdPage(TaskPage):
         return spin
 
     def _toggle_background(self):
-        enabled = self.background.currentData() == "linear"
-        for spin in (self.left_low, self.left_high, self.right_low, self.right_high):
-            spin.setEnabled(enabled)
+        mode = self.background.currentData()
+        for field in self.linear_background_fields:
+            field.setVisible(mode == "linear")
+        for field in self.snip_background_fields:
+            field.setVisible(mode == "snip")
 
     def _toggle_instrument(self):
         mode = self.instrument_mode.currentData()
@@ -346,6 +355,7 @@ class XrdPage(TaskPage):
             background_mode=self.background.currentData(),
             background_left=(float(self.left_low.value()), float(self.left_high.value())),
             background_right=(float(self.right_low.value()), float(self.right_high.value())),
+            snip_half_window=self.snip_half_window.value(),
             min_prominence_relative=float(self.min_prominence.value()) / 100.0,
             min_distance_deg=float(self.min_distance.value()),
             smoothing_points=int(self.smoothing.currentData()),

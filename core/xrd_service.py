@@ -13,7 +13,15 @@ import pandas as pd
 
 from core import __version__
 from core.phase_library import PhaseLibrary, ensure_library
-from core.xrd import XRDData, analyze_xrd, read_instrument_broadening, read_xrd, read_xrd_reference
+from core.xrd import (
+    SNIP_DEFAULT_HALF_WINDOW,
+    XRDData,
+    analyze_xrd,
+    read_instrument_broadening,
+    read_xrd,
+    read_xrd_reference,
+    validate_xrd_background,
+)
 from export.provenance import artifact_hashes, git_state, json_safe
 
 XRD_ANALYSIS_KIND = "xrd_peaks"
@@ -53,6 +61,7 @@ class XRDConfig:
     dpi: int = 600
     entry_point: str = "xrd"
     extra_configuration: dict = field(default_factory=dict)
+    snip_half_window: int = SNIP_DEFAULT_HALF_WINDOW
 
 
 @dataclass
@@ -76,6 +85,7 @@ def _configuration(config: XRDConfig) -> dict:
         "background_mode": config.background_mode,
         "background_left_deg": list(config.background_left),
         "background_right_deg": list(config.background_right),
+        "snip_half_window": config.snip_half_window if config.background_mode == "snip" else None,
         "min_prominence_relative": config.min_prominence_relative,
         "min_distance_deg": config.min_distance_deg,
         "smoothing_points": config.smoothing_points,
@@ -104,8 +114,7 @@ def validate_configuration(config: XRDConfig) -> None:
             raise ValueError("X 射线波长必须为有限正数（Å）。")
     if not isinstance(config.k_factor, (int, float)) or isinstance(config.k_factor, bool) or not config.k_factor > 0:
         raise ValueError("Scherrer 常数 K 必须为有限正数。")
-    if config.background_mode not in {"none", "linear"}:
-        raise ValueError("背景扣除模式必须为 none 或 linear。")
+    validate_xrd_background(config.background_mode, config.snip_half_window)
     for label, window in (("left", config.background_left), ("right", config.background_right)):
         if len(window) != 2 or not all(isinstance(value, (int, float)) and not isinstance(value, bool)
                                       for value in window):
@@ -274,6 +283,7 @@ def execute(config: XRDConfig, *, progress=lambda percent, text: None,
                                    k_factor=config.k_factor, background_mode=config.background_mode,
                                    background_left=config.background_left,
                                    background_right=config.background_right,
+                                   snip_half_window=config.snip_half_window,
                                    min_prominence_relative=config.min_prominence_relative,
                                    min_distance_deg=config.min_distance_deg,
                                    smoothing_points=config.smoothing_points,

@@ -84,6 +84,9 @@ def _library_summary(quality, matches):
 def xrd_summary_text(record, metrics):
     """生成界面摘要；缺失值明确写不可计算。"""
     background = metrics.get("background") or {}
+    background_label = background.get("mode", "none")
+    if background_label == "snip":
+        background_label = f"SNIP（半窗口 {background['half_window_points']} 点）"
     quality = metrics.get("quality") or {}
     instrument = quality.get("instrument_broadening") or {}
     peaks = metrics.get("peaks") or []
@@ -93,7 +96,7 @@ def xrd_summary_text(record, metrics):
         f"2θ 范围：{record.get('two_theta_range_deg')}°；{record.get('point_count')} 点",
         f"波长：{record.get('configuration', {}).get('wavelength_angstrom')} Å；"
         f"K={record.get('configuration', {}).get('k_factor')}",
-        f"背景：{background.get('mode', 'none')}；检测平滑：{quality.get('smoothing_points', 1)} 点",
+        f"背景：{background_label}；检测平滑：{quality.get('smoothing_points', 1)} 点",
         f"峰形拟合：{'开启' if quality.get('fit_peaks') else '关闭'}；"
         f"收敛 {quality.get('fit_converged_count', 0)}/{len(peaks)}",
         f"仪器展宽：{instrument.get('mode', 'none')}"

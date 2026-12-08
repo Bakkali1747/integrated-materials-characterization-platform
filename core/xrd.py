@@ -22,6 +22,8 @@ SUPPORTED_SUFFIXES = {".csv", ".txt", ".xy", ".dat", ".raw"}
 PARSER_VERSION = "xrd-delimited-v1"
 RAW4_TEXT_PARSER = "bruker-raw4-text-v1"
 RAW4_BINARY_PARSER = "bruker-raw4-binary-v1"
+SNIP_DEFAULT_HALF_WINDOW = 50
+SNIP_MAX_HALF_WINDOW = 1000
 
 _TWO_THETA_ALIASES = {"2theta", "2thetadeg", "twotheta", "twothetadeg", "angle", "2θ", "2θdeg",
                       "角度", "衍射角"}
@@ -675,6 +677,31 @@ def _linear_background(x, y, left_window, right_window):
              "slope": float(slope), "intercept": float(intercept)})
 
 
+def validate_xrd_background(mode, snip_half_window):
+    if mode not in {"none", "linear", "snip"}:
+        raise ValueError("背景扣除模式必须为 none、linear 或 snip。")
+    if mode == "snip" and (type(snip_half_window) is not int or not 1 <= snip_half_window <= SNIP_MAX_HALF_WINDOW):
+        raise ValueError(f"SNIP 半窗口必须为 1–{SNIP_MAX_HALF_WINDOW} 的整数（点）。")
+
+
+def _snip_background(x, raw, half_window):
+    """二阶 SNIP，在原强度域迭代，半窗口从 1 递增。"""
+    if len(x) < 2 * half_window + 1:
+        raise ValueError(f"SNIP 半窗口 {half_window} 点至少需要 {2 * half_window + 1} 个扫描点，请减小半窗口。")
+    steps = np.diff(x)
+    step = float(np.median(steps))
+    if np.max(np.abs(steps - step)) > 0.01 * step + 1e-9:
+        raise ValueError("SNIP 要求近似等间距的 2θ 网格（步长与中位步长偏差≤1%）；请选择其他背景模式。")
+
+    background = raw.copy()
+    for offset in range(1, half_window + 1):
+        interior = background[offset:-offset]
+        neighbor_mean = 0.5 * background[:-2 * offset] + 0.5 * background[2 * offset:]
+        np.minimum(interior, neighbor_mean, out=interior)
+    return background, {"mode": "snip", "algorithm": "snip_order2_increasing_raw_v1",
+                        "half_window_points": half_window, "half_window_deg": half_window * step}
+
+
 def _reference_angle(record, wavelength_angstrom):
     angle = record.get("two_theta_deg")
     if angle is not None and np.isfinite(angle):
@@ -773,7 +800,8 @@ def _rank_phase_combinations(peaks, phase_results, *, max_phases=3, top_n=3):
 
 def analyze_xrd(data: XRDData, *, wavelength_angstrom=1.5406, k_factor=0.9,
                 background_mode="none", background_left=(10.0, 20.0),
-                background_right=(70.0, 80.0), min_prominence_relative=0.05,
+                background_right=(70.0, 80.0), snip_half_window=SNIP_DEFAULT_HALF_WINDOW,
+                min_prominence_relative=0.05,
                 min_distance_deg=0.1, smoothing_points=5, fit_peaks=True,
                 instrument_broadening=None, reference=None,
                 phase_library=None, phase_match_tolerance_deg=0.2, phase_elements="",
@@ -785,8 +813,7 @@ def analyze_xrd(data: XRDData, *, wavelength_angstrom=1.5406, k_factor=0.9,
     Pseudo-Voigt 拟合，R² 不足时保留半高插值结果。仪器展宽按 Gaussian
     平方差校正；未校正时 Scherrer 尺寸标为表观尺寸。
     """
-    if background_mode not in {"none", "linear"}:
-        raise ValueError("background_mode 必须为 none 或 linear。")
+    validate_xrd_background(background_mode, snip_half_window)
     if not isinstance(fit_peaks, bool):
         raise ValueError("fit_peaks 必须为布尔值。")
     if isinstance(smoothing_points, bool) or not isinstance(smoothing_points, int) \
@@ -808,6 +835,8 @@ def analyze_xrd(data: XRDData, *, wavelength_angstrom=1.5406, k_factor=0.9,
     warnings = list(data.warnings)
     if background_mode == "linear":
         background, background_info = _linear_background(x, raw, background_left, background_right)
+    elif background_mode == "snip":
+        background, background_info = _snip_background(x, raw, snip_half_window)
     else:
         background = np.zeros_like(raw)
         background_info = {"mode": "none"}
@@ -819,12 +848,16 @@ def analyze_xrd(data: XRDData, *, wavelength_angstrom=1.5406, k_factor=0.9,
     else:
         detection = corrected
     maximum = float(detection.max())
-    if maximum <= 0:
+    if maximum <= 0 and background_mode != "snip":
         raise ValueError("背景扣除后最大强度不大于 0，无法检测峰。")
+    min_prominence = min_prominence_relative * maximum
+    if background_mode == "snip":
+        # 平坦或线性数据扣除后可能只剩浮点舍入误差。
+        min_prominence = max(min_prominence, 8 * np.finfo(float).eps * np.max(np.abs(raw)))
     candidates = []
     for index in _local_maxima(detection):
         prominence, baseline = _prominence(detection, index)
-        if prominence < min_prominence_relative * maximum or detection[index] <= 0:
+        if prominence < min_prominence or detection[index] <= 0:
             continue
         candidates.append({"index": index, "two_theta_deg": float(x[index]),
                            "intensity": float(raw[index]), "corrected_intensity": float(corrected[index]),

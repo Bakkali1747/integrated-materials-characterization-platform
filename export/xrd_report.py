@@ -58,6 +58,9 @@ def _report_data(directory):
     saved = load_completed_xrd_run(directory)
     record, metrics = saved["record"], saved["metrics"]
     background = metrics.get("background") or {}
+    background_label = background.get("mode", "none")
+    if background_label == "snip":
+        background_label = f"SNIP（半窗口 {background['half_window_points']} 点）"
     configuration = record.get("configuration", {})
     library_info = (metrics.get("quality") or {}).get("phase_library") or {}
     metadata = [
@@ -79,7 +82,7 @@ def _report_data(directory):
         ("仪器展宽文件", Path(configuration["instrument_file"]).name
          if configuration.get("instrument_file") else "未使用"),
         ("物相库", library_info.get("source", "未使用")),
-        ("背景", background.get("mode", "none")),
+        ("背景", background_label),
         ("检测峰数", len(metrics.get("peaks") or [])),
         ("图 DPI", configuration.get("figure_dpi", "未记录")),
     ]

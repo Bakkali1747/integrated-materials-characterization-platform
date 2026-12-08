@@ -1,7 +1,7 @@
 # 综合材料表征分析平台项目交接文档
 
-最后核对日期：2026-11-16  
-当前版本：`v0.27.0`  
+最后核对日期：2026-12-08\
+当前版本：`v0.28.0`\
 当前阶段：PRD Phase D 完成  
 主仓库：<https://github.com/Bakkali1747/integrated-materials-characterization-platform>
 
@@ -16,6 +16,10 @@
 ## 2. 当前交付状态
 
 - Git 默认分支：`main`
+- v0.28.0 新增 XRD SNIP 背景扣除，支持 GUI、CLI、运行记录和报告。安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.28.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+
+### v0.27.0 发布记录
+
 - v0.27.0 基线提交：`8f68bdc`（安装目录 `_internal/build_info.json` 记录同一提交，`dirty=false`）
 - 版本标签：`v0.27.0`
 - Windows 安装程序：`output/releases/MaterialsCharacterizationPlatform-Setup-0.27.0-win64.exe`
@@ -105,7 +109,7 @@ Project
 - 峰检测：可选移动平均平滑（默认 5 点，只用于检测与初始 FWHM）+ 地形突出度（默认 5%）+ 最小峰间距；峰位取扫描网格点。
 - 可选单峰 Pseudo-Voigt 拟合（局部线性基线）：R² ≥ 0.8 时采用拟合峰位/FWHM/η，否则保留半高插值并标记；结果保存拟合状态、R²、η 与校正尺寸。
 - 计算 FWHM、d 间距、Scherrer 表观尺寸与相对强度；可选仪器展宽校正（常数 FWHM 或 2θ–FWHM CSV，Gaussian 平方差），启用后同时保留表观与校正尺寸。
-- 可选左右高角度窗口线性背景扣除，默认关闭。
+- 可选左右窗口线性背景扣除，或面向近似等间距扫描的 SNIP 背景扣除。默认关闭，参见 [SNIP 自动背景](xrd.md#snip-自动背景)。
 - 可选参考峰列表匹配：支持 2θ 或 d 间距卡片、phase/formula/card 元数据；按 phase 独立匹配后，再按实测峰覆盖度对最多 3 相组合排序；明确不是物相鉴定或定量相分析。
 - 默认自动匹配 COD 无机物相库（88,311 相，CC-BY-4.0）；返回前 10 个候选并写入 `phase_library_matching.json`。COD 是开放计算图谱，不是 ICDD PDF 商业卡片；同构相可能并列。
 - 输出 `parsed_data.csv`、`xrd_peaks.csv/json`、`phase_matching.json`、图谱/参考相棒图与 DOCX/PDF 报告。
@@ -159,9 +163,8 @@ v0.16.0 已实现 VSM 基础闭环：解析、单位、质量归一化、磁滞�
 v0.18.0 已实现 XRD 基础闭环：文本解析、峰检测、FWHM、d 间距、Scherrer 表观尺寸、可选线性背景、参考峰匹配、绘图、导出、报告与工作区登记。以下属于后续增强：
 
 - 不支持除 Bruker RAW4 以外的厂商专有二进制格式；RAW4 直读基于已观察结构，其他版本可能回退同名 TXT 或拒绝。
-- 不支持 Rietveld/全谱拟合、Kα2 剥离、仪器展宽校正、织构或应力分析。
-- 参考相匹配只使用用户提供的峰列表；未内置 PDF 数据库。
-- 尚未实现峰形拟合（Gaussian/Lorentzian/Pseudo-Voigt）与自动背景模型选择。
+- 后续可扩展 Rietveld/全谱拟合、Kα2 剥离、织构或应力分析。
+- 参考相匹配可使用内置 COD 或用户参考峰列表，可继续扩展商业 PDF 数据库接口。
 
 
 ## 5. 技术栈
@@ -355,5 +358,5 @@ output/releases/MaterialsCharacterizationPlatform-Setup-<版本>-win64.exe
 2. 安装锁定依赖，运行 Ruff 和全量测试。
 3. 启动 GUI，体验工作区“测试 → 电磁 / S 参数 / VSM / XRD 分析 → AnalysisRun → 载入结果”闭环。
 4. 阅读 PRD、架构文档、`docs/vsm.md`、`docs/xrd.md` 和本交接文档。
-5. 如需继续 XRD：峰形拟合、仪器展宽校正、Kα2 剥离、PDF 数据库匹配与 Rietveld 精修。
+5. 如需继续 XRD，可考虑 Kα2 剥离、PDF 数据库接口与 Rietveld 精修。
 

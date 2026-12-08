@@ -266,12 +266,49 @@ def test_min_prominence_filters_weak_peak(tmp_path):
     assert [round(peak["two_theta_deg"], 2) for peak in result["peaks"]] == [20.0]
 
 
-def test_no_peaks_is_not_computable(tmp_path):
+def test_snip_background_recovers_weak_peak_on_curved_baseline(tmp_path):
+    x, peaks = pattern_rows(base=0, slope=0, peaks=((20.0, 70.0, .08), (30.0, 20.0, .12)))
+    baseline = 500 + .2 * (x - 25) ** 2
+    path = tmp_path / "curved.csv"
+    pd.DataFrame({"2theta": x, "intensity": baseline + peaks}).to_csv(path, index=False)
+    source_bytes = path.read_bytes()
+    data = read_xrd(path)
+    uncorrected = analyze_xrd(data, smoothing_points=1, fit_peaks=False)
+    assert [peak["two_theta_deg"] for peak in uncorrected["peaks"]] == pytest.approx([20])
+
+    run = execute(XRDConfig(path, "curved", tmp_path / "out", wavelength_angstrom=1.5406,
+                            background_mode="snip", snip_half_window=30, smoothing_points=1,
+                            fit_peaks=False, auto_phase_match=False))
+    saved = load_completed_xrd_run(run.directory)
+    assert path.read_bytes() == source_bytes
+    assert [peak["two_theta_deg"] for peak in saved["metrics"]["peaks"]] == pytest.approx([20, 30])
+    assert saved["metrics"]["peaks"][1]["fwhm_deg"] == pytest.approx(2 * .12 * math.sqrt(math.log(2)), abs=.01)
+    assert saved["record"]["configuration"]["snip_half_window"] == 30
+    assert saved["metrics"]["background"]["half_window_deg"] == pytest.approx(.6)
+    np.testing.assert_allclose(saved["table"]["intensity"], baseline + peaks)
+    np.testing.assert_allclose(saved["table"]["background"], baseline, atol=.1, rtol=0)
+    np.testing.assert_allclose(saved["table"]["corrected_intensity"], peaks, atol=.1, rtol=0)
+
+
+def test_snip_requires_valid_window_and_nearly_uniform_sampling(tmp_path):
+    path = write_csv(tmp_path / "short.csv", low=10, high=11)
+    data = read_xrd(path)
+    with pytest.raises(ValueError, match="整数"):
+        analyze_xrd(data, background_mode="snip", snip_half_window=0)
+    with pytest.raises(ValueError, match="至少需要 101"):
+        analyze_xrd(data, background_mode="snip", snip_half_window=50)
+    data.frame = data.frame.drop(index=10)
+    with pytest.raises(ValueError, match="等间距"):
+        analyze_xrd(data, background_mode="snip", snip_half_window=10)
+
+
+@pytest.mark.parametrize("mode", ["none", "snip"])
+def test_no_peaks_is_not_computable(tmp_path, mode):
     path = tmp_path / "flat.csv"
     x = np.arange(10, 80.01, .05)
     path.write_text("2theta,intensity\n" + "\n".join(f"{a:.4f},100" for a in x), encoding="utf-8")
     data = read_xrd(path)
-    result = analyze_xrd(data)
+    result = analyze_xrd(data, background_mode=mode)
     assert result["status"] == "not_computable"
     assert result["peaks"] == []
 
