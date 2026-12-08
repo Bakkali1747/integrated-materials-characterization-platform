@@ -1,12 +1,13 @@
 """XRD 文本数据读取、峰检测、Scherrer 尺寸与参考峰匹配。
 
-本模块只支持显式表头或两列（2θ，强度）文本；不解析厂商二进制格式。
+支持已知仪器导出格式，以及有显式表头或恰好两列（2θ，强度）的通用文本。
 不排序、不插值、不裁剪；背景扣除与参考峰匹配均为显式选项。
 """
 
 import csv
 import hashlib
 import itertools
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ SUPPORTED_SUFFIXES = {".csv", ".txt", ".xy", ".dat", ".raw"}
 PARSER_VERSION = "xrd-delimited-v1"
 RAW4_TEXT_PARSER = "bruker-raw4-text-v1"
 RAW4_BINARY_PARSER = "bruker-raw4-binary-v1"
+PROFILE_ASCII_PARSER = "xrd-profile-ascii-v1"
 SNIP_DEFAULT_HALF_WINDOW = 50
 SNIP_MAX_HALF_WINDOW = 1000
 
@@ -33,6 +35,9 @@ _D_ALIASES = {"d", "dangstrom", "dspacing", "d值", "晶面间距"}
 _FORMULA_ALIASES = {"formula", "化学式", "分子式"}
 _CARD_ALIASES = {"card", "cardno", "pdf", "pdfcard", "卡片", "卡片号"}
 _PHASE_ALIASES = {"phase", "material", "name", "相", "物相"}
+_PROFILE_ASCII_BANNER = re.compile(r"/+\s*Profile Data Ascii Dump \(XRD\)\s*/+", re.IGNORECASE)
+_PROFILE_ASCII_DATA = re.compile(r"#\s*Data\s*\[\s*Total\s+No\.\s*=\s*([0-9]+)\s*\]", re.IGNORECASE)
+_PROFILE_ASCII_COLUMNS = re.compile(r"<\s*2Theta\s*>\s*<\s*I\s*>", re.IGNORECASE)
 
 
 @dataclass
@@ -294,13 +299,51 @@ def _text_source(path, encoding):
                   "encoding": actual_encoding}
 
 
+def _profile_ascii_table(lines):
+    """读取 Profile Data Ascii Dump 的单个扫描区段，保留原始行号。"""
+    for section_index, line in enumerate(lines):
+        section = _PROFILE_ASCII_DATA.fullmatch(line.strip())
+        if section:
+            break
+    else:
+        raise ValueError("XRD Profile TXT 缺少 '# Data [ Total No. = … ]' 点数声明。")
+
+    declared_points = int(section[1])
+    remaining = enumerate(lines[section_index + 1:], section_index + 2)
+    content = ((number, line.strip()) for number, line in remaining if line.strip())
+    _, column_line = next(content, (None, ""))
+    if not _PROFILE_ASCII_COLUMNS.fullmatch(column_line):
+        raise ValueError("XRD Profile TXT 的数据段需要 '<2Theta> <I>' 表头。")
+
+    rows, source_rows = [], []
+    for number, line in content:
+        tokens = line.split()
+        if len(tokens) != 2:
+            raise ValueError(f"XRD Profile TXT 源行 {number} 应有两列（2θ、强度），实际 {len(tokens)} 列。")
+        rows.append(tokens)
+        source_rows.append(number)
+    if len(rows) != declared_points:
+        raise ValueError(f"XRD Profile TXT 声明 {declared_points} 点，实际读取 {len(rows)} 点，文件可能不完整。")
+
+    header = ["two_theta_deg", "intensity"]
+    info = {"parser": PROFILE_ASCII_PARSER, "has_header": True, "header": header,
+            "declared_points": declared_points, "delimiter": "whitespace"}
+    target = re.search(r"^[ \t]*target[ \t]*=[ \t]*(\S[^\r\n]*)", "\n".join(lines[:section_index]), re.IGNORECASE | re.MULTILINE)
+    if target:
+        info["xray_target"] = target[1].strip()
+    return pd.DataFrame(rows, columns=header), source_rows, info
+
+
 def _read_table(text, delimiter, header_row=0):
     """读取带可选表头的文本表；返回 frame、源行号和表头信息。"""
     if text.lstrip("\ufeff \t\r\n").startswith(";RAW4"):
         return _raw4_table(text)
+    lines = text.splitlines()
+    if any(_PROFILE_ASCII_BANNER.fullmatch(line.strip("\ufeff \t")) for line in lines[:5]):
+        return _profile_ascii_table(lines)
     content = []
     row_numbers = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(lines, 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -371,8 +414,8 @@ def read_xrd(path, *, name=None, two_theta_column=None, intensity_column=None,
              sheet=0, header_row=0, encoding=None, delimiter=None) -> XRDData:
     """读取 XRD 文件；返回标准表、元数据和警告。
 
-    支持 .csv/.txt/.xy/.dat 和 Bruker RAW4。二进制 .raw 通过同目录同名 .txt
-    读取并在元数据中记录两者。表头存在时按列名选择；无表头只接受两列
+    支持 .csv/.txt/.xy/.dat、Profile Data Ascii Dump 和 Bruker RAW4。
+    RAW4 二进制直读失败时回退同目录同名 RAW4 .txt。无表头只接受两列
     （2θ，强度）。2θ 必须严格递增；不排序、不插值、不裁剪。
     """
     path = Path(path)

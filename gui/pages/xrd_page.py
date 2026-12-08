@@ -23,7 +23,14 @@ from PySide6.QtWidgets import (
     QTextBrowser,
 )
 
-from core.xrd import SNIP_DEFAULT_HALF_WINDOW, SNIP_MAX_HALF_WINDOW, inspect_xrd_table, read_xrd, suggest_xrd_columns
+from core.xrd import (
+    PROFILE_ASCII_PARSER,
+    SNIP_DEFAULT_HALF_WINDOW,
+    SNIP_MAX_HALF_WINDOW,
+    inspect_xrd_table,
+    read_xrd,
+    suggest_xrd_columns,
+)
 from core.xrd_service import XRDConfig
 from gui.controllers.analysis_controller import ROOT
 from gui.controllers.xrd_controller import (
@@ -330,13 +337,16 @@ class XrdPage(TaskPage):
             self.right_high.setValue(high)
         except Exception:
             pass
-        self.message.emit(f"读取到 {len(preview['columns'])} 列、{preview['rows']} 行；请确认 2θ 与强度列。")
-        if metadata.get("raw4_text"):
+        if metadata.get("parser") == PROFILE_ASCII_PARSER:
+            self.message.emit(f"已识别 XRD Profile TXT，读取 {preview['rows']} 个点；分析前请核对波长。")
+        elif metadata.get("raw4_text"):
             hint = ("Bruker RAW4 文本：已从文件头读取波长"
                     f"{metadata.get('wavelength_angstrom')} Å（{metadata.get('wavelength_source')}）。")
             if metadata.get("raw_binary"):
                 hint += " 二进制 .raw 通过同名 .txt 转换文件读取。"
             self.message.emit(hint)
+        else:
+            self.message.emit(f"读取到 {len(preview['columns'])} 列、{preview['rows']} 行；请确认 2θ 与强度列。")
 
     def _config(self):
         path, name, output = self.file.text().strip(), self.name.text().strip(), self.output.text().strip()

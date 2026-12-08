@@ -4,7 +4,7 @@ v0.21.0 实现 PRD Phase D 的 XRD 基础分析：读取显式文本格式和 Br
 
 ## 支持格式
 
-支持 `.csv`、`.txt`、`.xy`、`.dat` 以及 Bruker RAW4（`.raw`、RAW4 文本 `.txt`）：
+支持通用 `.csv`、`.txt`、`.xy`、`.dat`，以及仪器导出的 Profile Data Ascii Dump `.txt` 和 Bruker RAW4（`.raw`、RAW4 文本 `.txt`）。通用文本的规则如下：
 
 - `.csv` 默认逗号分隔；`.dat` 默认制表符；`.txt`、`.xy` 默认空白分隔。
 - 有表头时按列名选择 2θ 与强度列，可使用 `2theta`、`two_theta_deg`、`2θ`、`angle` 与 `intensity`、`counts`、`cps`、`PSD` 等别名。
@@ -14,6 +14,12 @@ v0.21.0 实现 PRD Phase D 的 XRD 基础分析：读取显式文本格式和 Br
 - 不排序、不插值、不裁剪；原始文件只读并记录 SHA-256。
 
 未知厂商文本布局或专有二进制不会被按列位置猜测。
+
+## Profile Data Ascii Dump TXT
+
+在「XRD 分析 → 单样品分析」直接选择原始 TXT。程序通过 `Profile Data Ascii Dump (XRD)` 标题识别格式，读取 `# Data [ Total No. = … ]` 下面的 `<2Theta> <I>` 数据，并核对声明点数。编码自动尝试 UTF-8 和 GBK。工作区与批量分析使用同一导入逻辑。
+
+运行记录保存原始行号、文件哈希、声明点数和文件头中的 X 射线靶材。文件仅声明靶材时，请从仪器条件核对实际波长并在桌面单样品分析中填写。命令行需提供 `--wavelength`，目录批量入口沿用无数值波长时的预设 1.5406 Å。
 
 ## Bruker RAW4
 

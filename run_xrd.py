@@ -87,7 +87,7 @@ def main():
     parser.add_argument("--encoding")
     parser.add_argument("--delimiter")
     parser.add_argument("--wavelength", type=float,
-                        help="X 射线波长 Å；Bruker RAW4 未指定时使用文件头 ActuallyUsedLambda")
+                        help="X 射线波长 Å；文件未声明数值波长时必填（例如 Profile TXT）")
     parser.add_argument("--k-factor", type=float, default=0.9)
     parser.add_argument("--background", default="none", choices=["none", "linear", "snip"])
     parser.add_argument("--snip-half-window", type=int, default=SNIP_DEFAULT_HALF_WINDOW,

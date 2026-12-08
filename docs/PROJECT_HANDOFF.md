@@ -1,7 +1,7 @@
 # 综合材料表征分析平台项目交接文档
 
 最后核对日期：2026-12-08\
-当前版本：`v0.28.0`\
+当前版本：`v0.29.0`\
 当前阶段：PRD Phase D 完成  
 主仓库：<https://github.com/Bakkali1747/integrated-materials-characterization-platform>
 
@@ -16,6 +16,10 @@
 ## 2. 当前交付状态
 
 - Git 默认分支：`main`
+- v0.29.0 新增 Profile Data Ascii Dump TXT 导入。安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.29.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+
+### v0.28.0 验证记录
+
 - v0.28.0 新增 XRD SNIP 背景扣除，支持 GUI、CLI、运行记录和报告。安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.28.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
 - v0.28.0 构建来自干净提交 `1c6a847`，安装包 SHA-256 为 `e5c85c4c17c46873d72911e8ff6c05bf54a88ede05f057fe83d4dbb3e24938f7`。
 - 验证通过：442 项自动测试、Ruff、当前用户安装与常规启动、安装版自检（XRD SNIP 半窗口写入运行记录，工作区自动登记）。两组 Bruker RAW4 仅用于软件功能试跑，仍待外部科研核对。
@@ -104,7 +108,7 @@ Project
 
 ### 3.4 XRD
 
-- 读取 `.csv`、`.txt`、`.xy`、`.dat` 文本，以及 Bruker RAW4 文本（`;RAW4.00`）和二进制 `.raw`（直接解析；失败时才回退同名 `.txt`）。
+- 读取 `.csv`、`.txt`、`.xy`、`.dat` 文本，以及 Profile Data Ascii Dump TXT、Bruker RAW4 文本（`;RAW4.00`）和二进制 `.raw`（直接解析；失败时才回退同名 `.txt`）。
 - 二进制 RAW4 定位头部几何签名与文件尾部 float32 计数，校验点数、2θ 范围、有限非负计数与整数计数比例；记录几何头/数据偏移。
 - 有表头按列名，无表头只接受两列（2θ，强度）；2θ 严格递增；缺失/非数值/非有限值报错。
 - RAW4 从 `[RangeHeader]` 读取起始 2θ、步长、声明点数，从 `[Data]` 读取 `Angle, PSD`；从文件头读取波长（A/B 为 1.5418 Å）。

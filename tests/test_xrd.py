@@ -6,7 +6,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from core.xrd import analyze_xrd, inspect_xrd_table, read_instrument_broadening, read_xrd, read_xrd_reference, suggest_xrd_columns
+from core.xrd import (
+    PROFILE_ASCII_PARSER,
+    analyze_xrd,
+    inspect_xrd_table,
+    read_instrument_broadening,
+    read_xrd,
+    read_xrd_reference,
+    suggest_xrd_columns,
+)
 from core.xrd_fit import fit_pseudo_voigt, pseudo_voigt
 from core.xrd_service import XRDConfig, execute, load_completed_xrd_run
 from export.xrd_report import export_xrd_report
@@ -210,6 +218,44 @@ def test_read_xrd_csv_and_headerless_xy(tmp_path):
     xy = read_xrd(xy_path)
     assert list(xy.frame.columns) == ["source_row", "two_theta_deg", "intensity"]
     assert xy.metadata["has_header"] is False
+
+
+@pytest.fixture
+def profile_ascii_file(tmp_path):
+    path = tmp_path / "profile.txt"
+    lines = ["////////////////", "/// Profile Data Ascii Dump (XRD) ///", "////////////////",
+             "Group : 合成测试", "target = Cu", "# Data [ Total No. = 5 ]", "<2Theta> <   I   >",
+             "10.0000 0", "10.0200 5", "10.0400 20", "10.0600 6", "10.0800 2"]
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("gbk"))
+    return path
+
+
+def test_xrd_profile_ascii_gbk_preview_and_read_agree(profile_ascii_file):
+    preview = inspect_xrd_table(profile_ascii_file)
+    data = read_xrd(profile_ascii_file)
+
+    assert preview["columns"] == ["two_theta_deg", "intensity"]
+    assert preview["rows"] == data.metadata["declared_points"] == 5
+    assert preview["source_rows"] == data.frame["source_row"].tolist() == [8, 9, 10, 11, 12]
+    assert data.frame["two_theta_deg"].tolist() == [10.00, 10.02, 10.04, 10.06, 10.08]
+    assert data.frame["intensity"].tolist() == [0, 5, 20, 6, 2]
+    assert data.metadata["parser"] == preview["metadata"]["parser"] == PROFILE_ASCII_PARSER
+    assert data.metadata["encoding"] == "gbk"
+    assert data.metadata["xray_target"] == "Cu"
+    assert "wavelength_angstrom" not in data.metadata
+
+
+@pytest.mark.parametrize(("before", "after", "message"), [
+    (b"Total No. = 5", b"Total No. = 6", "声明 6 点，实际读取 5 点"),
+    (b"<   I   >", b"< cps >", "表头"),
+    (b"10.0200 5", b"10.0200", "源行 9 应有两列"),
+    (b"10.0200 5", b"10.0200 nan", r"非数值内容，源行 \[9\]"),
+    (b"10.0200 5", b"10.0000 5", r"重复或递减出现在源行 \[9\]"),
+])
+def test_xrd_profile_ascii_rejects_malformed_data(profile_ascii_file, before, after, message):
+    profile_ascii_file.write_bytes(profile_ascii_file.read_bytes().replace(before, after))
+    with pytest.raises(ValueError, match=message):
+        read_xrd(profile_ascii_file)
 
 
 def test_read_xrd_rejects_non_increasing_angles(tmp_path):

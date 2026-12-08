@@ -2,12 +2,12 @@
 
 import json
 import math
-import struct
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 
 from application_paths import resource_root, user_data_root
+from core.xrd import PROFILE_ASCII_PARSER
 
 
 def run_smoke(app, output):
@@ -177,20 +177,17 @@ def run_smoke(app, output):
                 report["vsm_reports"] = [str(item) for item in export_vsm_report(
                     window.vsm.completed["directory"], output / "vsm_report", dpi=120)]
                 window.grab().save(str(output / "client-vsm.png"))
-                xrd_path = output / "synthetic_xrd.raw"
-                header = bytearray(200)
-                struct.pack_into("<2d", header, 100, 10.0, 0.02)
-                struct.pack_into("<i", header, 116, 4001)
-                struct.pack_into("<d", header, 140, 1.5418)
-                counts = []
+                xrd_path = output / "synthetic_xrd.txt"
+                lines = ["////////////////", "/// Profile Data Ascii Dump (XRD) ///", "////////////////",
+                         "Group : 合成测试", "target = Cu", "# Data [ Total No. = 4001 ]", "<2Theta> <   I   >"]
                 for i in range(4001):
                     angle = 10.0 + i * 0.02
                     intensity = (100.0 + 0.5 * angle
                                  + 500.0 * math.exp(-((angle - 20.0) / 0.08) ** 2)
                                  + 300.0 * math.exp(-((angle - 30.0) / 0.10) ** 2)
                                  + 200.0 * math.exp(-((angle - 40.0) / 0.12) ** 2))
-                    counts.append(round(intensity))
-                xrd_path.write_bytes(bytes(header) + struct.pack("<4001f", *counts))
+                    lines.append(f"{angle:9.4f} {round(intensity):9d}")
+                xrd_path.write_bytes(("\r\n".join(lines) + "\r\n").encode("gbk"))
                 x_measurement = window.workspace.add_measurement("xrd", [xrd_path], instrument="XRD")
                 window.workspace.start_measurement_xrd_analysis()
                 window.xrd.output.setText(str(output / "xrd-analysis"))
@@ -201,6 +198,10 @@ def run_smoke(app, output):
             elif phase == "xrd":
                 if not window.xrd.completed:
                     raise RuntimeError(window.xrd.error.text() or "XRD 分析失败")
+                xrd_record = window.xrd.completed["record"]
+                if xrd_record["parser_version"] != PROFILE_ASCII_PARSER or xrd_record["point_count"] != 4001:
+                    raise RuntimeError("XRD Profile TXT 解析器或点数异常")
+                report["xrd_txt_parser"] = xrd_record["parser_version"]
                 peaks = window.xrd.completed["metrics"]["peaks"]
                 background = window.xrd.completed["metrics"]["background"]
                 if background.get("mode") != "snip" or background.get("half_window_points") != 35:
