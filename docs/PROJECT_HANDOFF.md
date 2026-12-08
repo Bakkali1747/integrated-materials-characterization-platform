@@ -17,6 +17,8 @@
 
 - Git 默认分支：`main`
 - v0.28.0 新增 XRD SNIP 背景扣除，支持 GUI、CLI、运行记录和报告。安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.28.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+- v0.28.0 构建来自干净提交 `1c6a847`，安装包 SHA-256 为 `e5c85c4c17c46873d72911e8ff6c05bf54a88ede05f057fe83d4dbb3e24938f7`。
+- 验证通过：442 项自动测试、Ruff、当前用户安装与常规启动、安装版自检（XRD SNIP 半窗口写入运行记录，工作区自动登记）。两组 Bruker RAW4 仅用于软件功能试跑，仍待外部科研核对。
 
 ### v0.27.0 发布记录
 
