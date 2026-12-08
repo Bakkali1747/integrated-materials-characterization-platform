@@ -17,6 +17,8 @@
 
 - Git 默认分支：`main`
 - v0.29.0 新增 Profile Data Ascii Dump TXT 导入。安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.29.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+- v0.29.0 构建来自干净提交 `6c297d9`，安装包 SHA-256 为 `5d49852c20621e8a52a7be330464b18293588a72f468b1e34987df1fa8493d42`。
+- 验证通过：448 项自动测试、Ruff、当前用户安装与常规启动、安装版 GBK Profile TXT 自检及工作区登记。7 份本地仪器导出的 2θ/强度逐点核验一致，导入点数分别为 1,751 和 4,001（6 份）。
 
 ### v0.28.0 验证记录
 
