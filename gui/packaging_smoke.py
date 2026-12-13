@@ -10,7 +10,7 @@ from application_paths import resource_root, user_data_root
 from core.xrd import PROFILE_ASCII_PARSER
 
 
-def run_smoke(app, output):
+def run_smoke(app, output, refinement_inputs=()):
     """输入专用验收目录；记录 UI、解析、图形与追溯结果并返回退出码。"""
     from core.common import WorkspaceRepository
     from gui.controllers.analysis_controller import inspect_file
@@ -363,6 +363,32 @@ def run_smoke(app, output):
                 if page.explored is None or page.explored["curve"].thickness_mm[0] != expected:
                     raise RuntimeError("厚度滑块验收失败")
                 report["optimizations"]="PASS: quick preview, lazy 3D, grid thickness, reference evidence, import preview"
+                if refinement_inputs:
+                    window.show_page("xrd.refine")
+                    refinement = window.refinement
+                    for field, path in zip((refinement.file, refinement.cif, refinement.instrument),
+                                           refinement_inputs, strict=True):
+                        field.setText(str(Path(path).resolve()))
+                    refinement.output.setText(str(output / "gsas"))
+                    refinement.start_button.click()
+                    phase = "gsas-refinement"
+                    return
+                phase = "done"
+            elif phase == "gsas-refinement":
+                refinement = window.refinement
+                if not refinement.completed:
+                    raise RuntimeError(refinement.error.text() or "未返回 GSAS-II 精修结果。")
+                folder = refinement.completed["directory"]
+                if not refinement.open_completed_run(folder) or refinement.candidates.rowCount() != 6:
+                    raise RuntimeError("无法重新载入六个精修方案。")
+                for index, candidate in enumerate(refinement.completed["candidates"]):
+                    refinement.candidates.setCurrentCell(index, 0)
+                    if candidate["status"] != "success" or refinement.plot.current_figure() is None:
+                        raise RuntimeError(f"方案 {index + 1} 计算或图形复查失败。")
+                report["gsas"] = {"directory": str(folder), "points": refinement.completed["record"]["points"],
+                                  "rwp": [row["rwp"] for row in refinement.completed["candidates"]]}
+                phase = "done"
+            if phase == "done":
                 report["status"] = "success"
                 save_report()
                 window.close()

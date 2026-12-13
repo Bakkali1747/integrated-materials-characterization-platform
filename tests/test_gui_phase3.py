@@ -190,4 +190,4 @@ def test_phase3_navigation(qtbot):
     window=MainWindow(); qtbot.addWidget(window)
     window.show_page("em.batch"); assert window.stack.currentWidget() is window.batch
     window.show_page("history"); assert window.stack.currentWidget() is window.history
-    assert len(window.task_pages)==13
+    assert len(window.task_pages)==14

@@ -20,6 +20,7 @@ from gui.controllers.settings_controller import SettingsStore
 from gui.pages.batch_page import BatchPage
 from gui.pages.comparison_page import ComparisonPage
 from gui.pages.home_page import HomePage
+from gui.pages.refinement_page import RefinementPage
 from gui.pages.results_page import ResultsPage
 from gui.pages.settings_page import SettingsPage
 from gui.pages.single_sample_page import SingleSamplePage
@@ -88,6 +89,7 @@ class MainWindow(QMainWindow):
         self.single = SingleSamplePage()
         self.vsm = VsmPage()
         self.xrd = XrdPage()
+        self.refinement = RefinementPage()
         self.sparameters = SParameterPage()
         self.comparison = ComparisonPage()
         self.batch = BatchPage()
@@ -103,14 +105,15 @@ class MainWindow(QMainWindow):
             "home": self.home, "workspace": self.workspace,
             "em.single": self.single, "em.compare": self.comparison, "em.batch": self.batch,
             "vsm.single": self.vsm, "vsm.compare": self.vsm_comparison, "vsm.batch": self.vsm_batch,
-            "xrd.single": self.xrd, "xrd.compare": self.xrd_comparison, "xrd.batch": self.xrd_batch,
+            "xrd.single": self.xrd, "xrd.refine": self.refinement,
+            "xrd.compare": self.xrd_comparison, "xrd.batch": self.xrd_batch,
             "sparameter.single": self.sparameters, "sparameter.compare": self.sparameter_comparison,
             "sparameter.batch": self.sparameter_batch,
             "history": self.history, "settings": self.settings,
         }
         for page in self.pages.values():
             self.stack.addWidget(page)
-        self.task_pages = [self.single, self.vsm, self.xrd, self.sparameters, self.comparison,
+        self.task_pages = [self.single, self.vsm, self.xrd, self.refinement, self.sparameters, self.comparison,
                            self.batch, self.vsm_comparison, self.vsm_batch, self.xrd_comparison,
                            self.xrd_batch, self.sparameter_comparison, self.sparameter_batch,
                            self.history]
@@ -157,6 +160,7 @@ class MainWindow(QMainWindow):
         self.vsm.exports_saved.connect(self.record_workspace_exports)
         self.xrd.analysis_completed.connect(self.record_workspace_xrd_run)
         self.xrd.exports_saved.connect(self.record_workspace_exports)
+        self.xrd.refine_button.clicked.connect(self.open_xrd_refinement)
         self.show_page("home")
         self.statusBar().showMessage("就绪 · 缺失数据插值 OFF · 真实数据验证 PENDING")
         if settings_warning:
@@ -170,11 +174,16 @@ class MainWindow(QMainWindow):
         if self.navigation.current_page() != key:
             self.navigation.show_page(key)
 
+    def open_xrd_refinement(self):
+        """精修始终从原始谱开始，不沿用峰分析中的预处理。"""
+        self.refinement.file.setText(self.xrd.file.text().strip())
+        self.show_page("xrd.refine")
+
     def apply_preferences(self, values):
         self.settings.populate(values)
         for page in (self.single, self.comparison, self.batch):
             page.parameters.apply_defaults(values)
-        for page in (self.sparameters, self.vsm, self.xrd, self.vsm_comparison, self.vsm_batch,
+        for page in (self.sparameters, self.vsm, self.xrd, self.refinement, self.vsm_comparison, self.vsm_batch,
                      self.xrd_comparison, self.xrd_batch, self.sparameter_comparison,
                      self.sparameter_batch):
             if hasattr(page, "output"):

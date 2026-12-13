@@ -1,12 +1,18 @@
 # Windows 独立客户端
 
-当前安装包为 v0.29.0，左侧按电磁/VSM/XRD/S 参数分组且默认折叠，每组含单样品、比较与批量；XRD 默认自动匹配内置 COD 无机物相库（88,311 相，CC-BY-4.0，不是 ICDD PDF 卡片），支持元素过滤、候选表与多相组合表。XRD 可直接打开 Profile Data Ascii Dump TXT，单样品分析可在“背景”下拉框选择 SNIP。默认“日常模式”；操作见 `phase_library.md`、`type_workspaces.md`、`xrd.md`、`vsm.md`、`workspace.md`、`gui_phase4.md`、`gui_phase3.md` 和 `gui_phase2.md`。
+当前安装包为 v0.30.0。默认使用日常模式，点击左侧类型可展开导航。XRD 的“单样品分析”可直接读取 Profile Data Ascii Dump TXT，支持 SNIP 自动背景扣除和内置 COD 无机物相库匹配（88,311 相，CC-BY-4.0）。另有“单相精修”入口，可调用本机 GSAS-II。
 
 ## 安装和启动
 
-双击 `MaterialsCharacterizationPlatform-Setup-0.29.0-win64.exe`，按安装向导完成安装。安装到当前用户目录，不需要 Python 或 Git，也不要求管理员权限。可创建桌面快捷方式；安装完成后从桌面或开始菜单打开“综合材料表征分析平台”。
+双击 `MaterialsCharacterizationPlatform-Setup-0.30.0-win64.exe`，按安装向导安装到当前用户目录。启动客户端无需另装 Python、Git 或申请管理员权限。安装后从桌面快捷方式或开始菜单打开“综合材料表征分析平台”。
 
 目标为 Windows 10（1809 或更高）/Windows 11 x64。界面为中文，安装向导按钮使用英文。客户端未做商业代码签名，Windows 可能显示“未知发布者”；请只使用随交付提供哈希的安装文件。
+
+## 启用 XRD 单相精修
+
+单相精修依赖本机单独安装的 GSAS-II。在“XRD 分析 → 单相精修”中，选用 GSAS-II 环境自带的 `python.exe` 和 GSAS-II 源码目录。也可以在启动客户端前设置 `GSASII_PYTHON` 和 `GSASII_DIR` 预填路径。请使用可信的本地安装。未配置 GSAS-II 时仍可正常使用峰分析和 COD 匹配。
+
+准备一份原始谱、一个单相 `.cif` 和一个匹配采集条件的 `.instprm` 或 `.prm`，按[单相精修说明](xrd.md#gsas-ii-单相精修)运行并复核结果。
 
 ## 数据保存
 

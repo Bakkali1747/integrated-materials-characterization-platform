@@ -52,6 +52,8 @@ class NavigationTree(QTreeWidget):
             self.groups[prefix] = parent
             for child_label, suffix in zip(children, ("single", "compare", "batch")):
                 child = self._add(child_label, f"{prefix}.{suffix}", parent)
+                if prefix == "xrd" and suffix == "single":
+                    self._add("单相精修", "xrd.refine", parent)
                 if suffix != "single":
                     self.children.append(child)
             parent.setExpanded(False)

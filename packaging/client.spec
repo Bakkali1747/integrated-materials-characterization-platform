@@ -5,6 +5,7 @@ from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
 root = Path(SPECPATH).parent
 datas = [(str(root / 'output/packaging/build_info.json'), '.'),
+         (str(root / 'core/gsas_worker.py'), 'core'),
          (str(root / 'sample_data/synthetic_constant.csv'), 'sample_data'),
          (str(root / 'sample_data/synthetic_legacy.xls'), 'sample_data'),
          (str(root / 'assets/app.png'), 'assets'),
