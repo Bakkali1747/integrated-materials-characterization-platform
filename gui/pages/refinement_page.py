@@ -25,9 +25,9 @@ from PySide6.QtWidgets import (
 from core import refinement_service
 from core.xrd import SUPPORTED_SUFFIXES
 from gui.controllers.analysis_controller import ROOT, Cancelled
+from gui.pages.calibration_review import ApplicabilityDialog, PeakReviewDialog, profile_figure
 from gui.pages.task_page import TaskPage
 from gui.widgets.plot_canvas import PlotCanvas
-from plotting.style import new_figure
 
 
 def _artifact(directory, relative, suffix):
@@ -39,33 +39,14 @@ def _artifact(directory, relative, suffix):
     return path
 
 
-def _profile_figure(directory, candidate):
-    """只绘制该候选保存的数值，不重新计算或平移差值曲线。"""
+def _profile_values(directory, candidate):
+    """一次读取当前方案的数值，供全谱和逐峰复核共用。"""
     path = _artifact(directory, candidate["profile"], ".csv")
     fields = ["two_theta_deg", "observed", "calculated", "difference", "background"]
-    values = pd.read_csv(path, usecols=fields)[fields].to_numpy(dtype=float)
+    values = pd.read_csv(path, usecols=fields, float_precision="round_trip")[fields].to_numpy(dtype=float)
     if len(values) < 2 or not np.isfinite(values).all():
         raise ValueError("谱线数据不足或含有非有限值。")
-    angle, observed, calculated, difference, background = values.T
-    figure = new_figure()
-    main, residual = figure.subplots(2, 1, sharex=True, height_ratios=(3, 1))
-    main.plot(angle, observed, "o", ms=2.5, mfc="none", mew=.6, color="#334155", label="Observed")
-    main.plot(angle, calculated, color="#C2410C", lw=1.3, label="Calculated")
-    main.plot(angle, background, "--", color="#0072B2", lw=1, label="Background")
-    main.set_ylabel("Intensity", fontsize=9)
-    ticks = [t for t in candidate.get("bragg_deg", []) if angle[0] <= t <= angle[-1]]
-    if ticks:
-        main.plot(ticks, np.zeros(len(ticks)), "|", color="#008465", ms=7,
-                  transform=main.get_xaxis_transform(), clip_on=False, label="Bragg")
-    main.set_xlim(angle[0], angle[-1])
-    main.legend(loc="lower center", bbox_to_anchor=(.5, 1), ncols=4, frameon=False, fontsize=8)
-    residual.axhline(0, color="#94A3B8", lw=.8)
-    residual.plot(angle, difference, color="#1D4ED8", lw=1)
-    residual.set_ylabel("Obs−Calc", fontsize=8)
-    residual.set_xlabel("2θ (°)", fontsize=9)
-    for axis in (main, residual):
-        axis.tick_params(labelsize=8)
-    return figure
+    return values
 
 
 def _format(value, precision):
@@ -146,7 +127,8 @@ class RefinementPage(TaskPage):
             return edit
 
         patterns = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_SUFFIXES))
-        self.file = field(0, 0, "标样原始谱" if calibration else "原始谱", "2θ 与强度", f"XRD ({patterns})")
+        self.xrd_filter = f"XRD ({patterns})"
+        self.file = field(0, 0, "标样原始谱" if calibration else "原始谱", "2θ 与强度", self.xrd_filter)
         self.cif = field(0, 3, "标样结构" if calibration else "单相结构", "晶体结构文件", "CIF (*.cif)")
         self.instrument = field(1, 0, "仪器参数", "与采集条件匹配的参数", "GSAS-II (*.instprm *.prm)")
         self.output = field(1, 3, "输出目录", "结果的上级目录", initial=str(ROOT / "output"))
@@ -194,12 +176,22 @@ class RefinementPage(TaskPage):
         result_actions = QHBoxLayout()
         result_actions.addWidget(self.status, 1)
         if calibration:
+            self.peak_review_dialog = None
+            self.applicability_dialog = None
+            self.applicability_result = None
+            self.peak_review_button = QPushButton("逐峰复核")
+            self.peak_review_button.setToolTip("逐峰查看实测与计算峰位、峰宽、局部拟合和残差。")
+            self.peak_review_button.clicked.connect(self.open_peak_review)
+            self.applicability_button = QPushButton("样品适用性")
+            self.applicability_button.setToolTip("多选样品原始谱，对照标样扫描范围和采集条件。仅限生成仪器文件的方案。")
+            self.applicability_button.clicked.connect(self.choose_samples)
             self.copy_instrument_button = QPushButton("复制参数路径")
             self.use_instrument_button = QPushButton("带入单相精修")
             self.use_instrument_button.setToolTip("仅带入所选 .instprm 文件，保留样品谱与结构。请重新核实校准条件。")
             self.copy_instrument_button.clicked.connect(lambda: self._select_instrument(copy=True))
             self.use_instrument_button.clicked.connect(lambda: self._select_instrument(copy=False))
-            for button in (self.copy_instrument_button, self.use_instrument_button):
+            for button in (self.peak_review_button, self.applicability_button,
+                           self.copy_instrument_button, self.use_instrument_button):
                 button.setEnabled(False)
                 result_actions.addWidget(button)
         self.layout.addLayout(result_actions)
@@ -294,6 +286,7 @@ class RefinementPage(TaskPage):
         record, candidates = result["record"], result["candidates"]
         first = next((i for i, c in enumerate(candidates) if c["status"] == "success"), None)
         if self.calibration:
+            self._clear_applicability()
             # 优先展示固定晶胞下的 W + 零点；对照仍按原顺序保留。
             first = next((i for i, c in enumerate(candidates)
                           if c["status"] == "success" and c.get("calibration_role") == "fixed_cell"), first)
@@ -335,9 +328,14 @@ class RefinementPage(TaskPage):
         self.copy_button.setEnabled(bool(candidate.get("gpx")))
         notes = [candidate.get("name", ""), candidate.get("error")]
         if self.calibration:
+            if self.peak_review_dialog is not None:
+                self.peak_review_dialog.close()
+                self.peak_review_dialog.deleteLater()
+                self.peak_review_dialog = None
             available = bool(candidate.get("instrument_file")) and candidate["status"] == "success"
             self.copy_instrument_button.setEnabled(available)
             self.use_instrument_button.setEnabled(available)
+            self.applicability_button.setEnabled(available)
             if candidate.get("status") == "success":
                 notes[0] = _calibration_summary(candidate)
                 notes.extend(_calibration_details(candidate, self.completed["candidates"]))
@@ -356,9 +354,11 @@ class RefinementPage(TaskPage):
             notes.append(f"α = {alpha:.4f}°\nβ = {beta:.4f}°\nγ = {gamma:.4f}°\nV = {volume:.4f} Å³")
         if candidate.get("gpx"):
             notes.append(f"GPX 项目\n{candidate['gpx']}")
+        self._profile = None
         if candidate.get("profile"):
             try:
-                figure = _profile_figure(self.completed["directory"], candidate)
+                self._profile = _profile_values(self.completed["directory"], candidate)
+                figure = profile_figure(self._profile, candidate)
                 self.plot.set_figures({"profile": figure})
             except (OSError, ValueError, KeyError, TypeError) as error:
                 notes.append(f"无法载入谱线：{error}")
@@ -367,7 +367,72 @@ class RefinementPage(TaskPage):
         else:
             self.plot.set_placeholder("该候选没有可用谱线。")
             self.plot.set_figures({})
+        if self.calibration:
+            self.peak_review_button.setEnabled(bool(candidate.get("peak_review")) and self._profile is not None)
         self.diagnostics.setPlainText("\n\n".join(note for note in notes if note))
+
+    def _review_summary(self, candidate):
+        record = self.completed["record"]
+        state = _calibration_state(candidate)
+        if not record.get("standard_confirmed"):
+            state = "标样条件尚未确认，仅试算"
+        bounds = record.get("range_deg")
+        coverage = f"  ·  标样扫描 {bounds[0]:.3f}° – {bounds[1]:.3f}°" if bounds else ""
+        return f"标样 {record['sample']}  ·  {candidate['name']}  ·  {state}{coverage}"
+
+    def open_peak_review(self, *, show=True):
+        if not self.calibration or self.busy or not self.peak_review_button.isEnabled():
+            return None
+        if self.peak_review_dialog is None:
+            candidate = self.completed["candidates"][self.candidates.currentRow()]
+            self.peak_review_dialog = PeakReviewDialog(
+                self, self._review_summary(candidate), self.completed["directory"], candidate, self._profile)
+        if show:
+            self.peak_review_dialog.show()
+            self.peak_review_dialog.raise_()
+        return self.peak_review_dialog
+
+    def choose_samples(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "选择待核对的样品原始谱", self.file.text(), self.xrd_filter)
+        if paths:
+            self.compare_samples(paths)
+
+    def _clear_applicability(self):
+        self.applicability_result = None
+        if self.applicability_dialog is not None:
+            self.applicability_dialog.close()
+            self.applicability_dialog.deleteLater()
+            self.applicability_dialog = None
+
+    def compare_samples(self, paths, *, show=True):
+        if not self.calibration or self.busy or not self.applicability_button.isEnabled() or not paths:
+            return
+        if not self.output.text().strip():
+            self.show_error("请选择样品适用性结果的输出目录。")
+            return
+        self._clear_applicability()
+        completed = self.completed
+        candidate = completed["candidates"][self.candidates.currentRow()]
+        output = Path(self.output.text().strip())
+        samples = [Path(path) for path in paths]
+        self._comparison_view = self._review_summary(candidate), show
+
+        def operation(progress, cancelled):
+            from core.calibration_review import compare_patterns
+
+            return compare_patterns(completed, candidate, samples, output, progress=progress, cancelled=cancelled,
+                                    cancel_exception=Cancelled)
+
+        self.launch(operation, self._comparison_completed)
+
+    def _comparison_completed(self, result):
+        self.applicability_result = result
+        summary, show = self._comparison_view
+        self.applicability_dialog = ApplicabilityDialog(self, summary, result)
+        if show:
+            self.applicability_dialog.show()
+        failed = sum(bool(row.get("error")) for row in result["rows"])
+        self.message.emit(f"已核对 {len(result['rows']) - failed} 份样品，{failed} 份读取失败，结果保存在 {result['directory']}")
 
     def _select_instrument(self, *, copy):
         row = self.candidates.currentRow()

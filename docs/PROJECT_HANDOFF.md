@@ -1,7 +1,7 @@
 # 综合材料表征分析平台项目交接文档
 
 最后核对日期为 2026-12-14\
-当前版本为 `v0.31.0`\
+当前版本为 `v0.32.0`\
 当前阶段：PRD Phase D 完成  
 主仓库：<https://github.com/Bakkali1747/integrated-materials-characterization-platform>
 
@@ -16,7 +16,8 @@
 ## 2. 当前交付状态
 
 - Git 默认分支：`main`
-- v0.31.0 新增 XRD 仪器峰形标定。安装包路径为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.31.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+- v0.32.0 新增 XRD 标定逐峰复核和样品适用性检查。安装包路径为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.32.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+- v0.31.0 新增 XRD 仪器峰形标定，代码见 `aea2b6b`。
 - v0.30.0 接入外部 GSAS-II 单样品单相精修，代码见 `0846f33`。
 
 ### v0.29.0 验证记录
@@ -129,6 +130,7 @@ Project
 - 可从 XRD Measurement 发起分析并自动登记 `xrd_peaks` AnalysisRun；未检测到峰时登记为 `NOT_COMPUTABLE`。
 - [单相精修](xrd.md#gsas-ii-单相精修)页面 `xrd.refine` 调用外部 GSAS-II，接收一张原始谱、单相 CIF 与常波长 X 射线仪器参数。一次比较六个精修方案，按 `refinement_record.json` 单独载入待复核结果。
 - [仪器峰形标定](xrd.md#仪器峰形标定)页面 `xrd.calibrate` 复用相同的 GSAS-II 环境。用户选定一组导出参数后可带入单相精修。样品谱和结构保持原值，校准状态清空。
+- 标定页可[逐峰复核](xrd.md#逐峰复核)峰位、宽度和残差。新标定保存逐峰 CSV，旧标定按已有数据只读预览。选中已导出仪器参数的方案，可对多份原始谱做[样品适用性](xrd.md#样品适用性)检查，单独保存 `summary.csv`、`peaks.csv` 和 `comparison.json`。
 
 ### 3.5 S 参数
 
@@ -216,6 +218,8 @@ core/
 ├── refinement_service.py   外部 GSAS-II 调用、精修与标定记录、文件校验
 ├── gsas_worker.py          由 GSAS-II 环境执行的精修任务
 ├── gsas_calibration.py     标样峰形拟合与仪器参数导出
+├── calibration_peaks.py    标定曲线逐峰复核与 CSV
+├── xrd_conditions.py       Profile ASCII 采集条件解析与对照
 ├── parser.py               CSV/Excel/MEMP 解析
 ├── validation.py           数据质量检查
 ├── electromagnetic.py      复电磁参数构造
@@ -336,6 +340,7 @@ output/releases/MaterialsCharacterizationPlatform-Setup-<版本>-win64.exe
 - XRD 峰分析在扫描网格上检测峰，只有 R²≥0.8 时采用局部 Pseudo-Voigt 拟合，否则保留半高插值。
 - GSAS-II 单相精修使用独立的原始计数、CIF 和仪器参数输入。校准状态需显式确认，候选需结合收敛、相关性和残差复核。
 - 峰形标定以固定标样晶胞的方案导出仪器文件，区分 `trial_` 试算和 `candidate_` 待复核候选。不能以程序执行成功或最低 Rwp 作为校准证明。Zero 可能包含装样偏差，半高宽估算限单线对称峰形和实测角度范围。
+- 逐峰复核区分包络宽度与单线仪器半高宽。样品适用性按 2θ 角度跨度计算覆盖率，单列点数。缺失的采集条件保留为未知，不对标样实测区间外推算仪器峰宽，不能通过对照把试算文件改为已标定。
 - XRD 峰检测平滑只用于检测与初始 FWHM，原始强度与导出数据不得被平滑。
 - XRD 的 Scherrer 尺寸默认是表观尺寸；仪器展宽校正只在用户提供常数/曲线时启用，并采用 Gaussian 平方差假设。
 - 参考匹配与多相组合只是筛查，不是物相鉴定或定量相分析；不得据此宣称样品只含这些相。

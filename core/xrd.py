@@ -17,6 +17,7 @@ import pandas as pd
 
 from core.parser import decode_text
 from core.phase_library import rank_combinations as rank_library_combinations
+from core.xrd_conditions import parse_measurement_conditions
 from core.xrd_fit import fit_pseudo_voigt
 
 SUPPORTED_SUFFIXES = {".csv", ".txt", ".xy", ".dat", ".raw"}
@@ -327,7 +328,8 @@ def _profile_ascii_table(lines):
 
     header = ["two_theta_deg", "intensity"]
     info = {"parser": PROFILE_ASCII_PARSER, "has_header": True, "header": header,
-            "declared_points": declared_points, "delimiter": "whitespace"}
+            "declared_points": declared_points, "delimiter": "whitespace",
+            "measurement_conditions": parse_measurement_conditions(lines[:section_index])}
     target = re.search(r"^[ \t]*target[ \t]*=[ \t]*(\S[^\r\n]*)", "\n".join(lines[:section_index]), re.IGNORECASE | re.MULTILINE)
     if target:
         info["xray_target"] = target[1].strip()

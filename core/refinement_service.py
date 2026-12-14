@@ -15,6 +15,7 @@ import numpy as np
 
 from application_paths import resource_root
 from core import __version__
+from core.calibration_peaks import attach_reviews
 from core.xrd import read_xrd
 from export.provenance import artifact_hashes, git_state
 
@@ -94,6 +95,7 @@ def _prepare(config, directory, record):
         raise ValueError("精修需非负原始计数，且至少有 10 个有效正计数点。请勿预先扣背底。")
     record.update(raw_sha256=data.metadata["sha256"], parser=data.metadata["parser"],
                   points=len(x), range_deg=[x[0], x[-1]], sigma="sqrt(max(I,1)); zero counts excluded",
+                  measurement_conditions=data.metadata.get("measurement_conditions", {}),
                   companion_sha256=data.metadata.get("companion_sha256"))
     record["warnings"].extend(data.warnings)
     if b"IMCP-" in header:
@@ -202,6 +204,8 @@ def execute(config, *, progress=lambda percent, text: None, cancelled=lambda: Fa
         if failures:
             record["warnings"].append(f"{len(failures)} 个方案计算失败，请查看各方案和日志。")
         if config.calibration:
+            checkpoint(97, "核对各峰残差及半高宽")
+            attach_reviews(directory, candidates, save=True)
             exports = [c["export_kind"] for c in candidates if c.get("instrument_file")]
             record["calibration_status"] = ("candidate" if "candidate" in exports else "trial" if exports else "blocked")
             if not exports:
@@ -260,6 +264,8 @@ def load_completed_run(directory):
             continue
         values = [*item["cell"], item["rwp"], item["gof"], item["zero"], *item["bragg_deg"]]
         if record.get("calibration"):
+            if item.get("peak_review_file"):
+                _artifact(directory, record, item["peak_review_file"], ".csv")
             values.extend(item["widths"].values())
             values.extend(item["width_esd"].values())
             if item.get("zero_esd") is not None:
@@ -282,4 +288,6 @@ def load_completed_run(directory):
             raise ValueError("精修参数缺失或无效。")
         for key, ext in (("gpx", ".gpx"), ("profile", ".csv")):
             _artifact(directory, record, item[key], ext)
+    if record.get("calibration"):
+        attach_reviews(directory, record["candidates"])
     return {"directory": directory, "record": record, "candidates": record["candidates"]}

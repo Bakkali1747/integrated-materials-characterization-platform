@@ -1,6 +1,7 @@
 """GSAS-II 页面测试使用预存的合成谱，不依赖外部引擎。"""
 
 import hashlib
+import threading
 
 import numpy as np
 import pytest
@@ -183,3 +184,85 @@ def test_calibration_load_keeps_modes_and_approvals_separate(qtbot, monkeypatch,
     qtbot.addWidget(sample)
     assert not sample.open_completed_run(calibration_run["directory"])
     assert "仪器峰形标定" in sample.error.text() and sample.completed is None
+
+
+def test_peak_review_uses_selected_interval_and_clears_on_candidate_change(qtbot, calibration_run):
+    candidate = calibration_run["candidates"][2]
+    with (calibration_run["directory"] / candidate["profile"]).open("a", encoding="utf-8") as stream:
+        stream.write("46,9,10,-1,3\n46.5,80,83,-3,3\n47,11,9,2,4\n")
+    first = dict(bragg_deg=28.5, left_deg=28, right_deg=29, observed_deg=28.5, calculated_deg=28.49,
+                 shift_deg=.01, observed_fwhm_deg=.53, calculated_fwhm_deg=.51, instrument_fwhm_deg=.50,
+                 rwp=1.35, max_residual=-2, max_residual_deg=28.5, residual_pct=.96, warnings=[])
+    candidate["peak_review"] = [first, dict(first, bragg_deg=46.5, left_deg=46, right_deg=47,
+                                            instrument_fwhm_deg=None, warnings=["单线峰宽缺失"])]
+    page = RefinementPage(calibration=True)
+    qtbot.addWidget(page)
+    assert not page.peak_review_button.isEnabled()
+    page._display(calibration_run)
+    page.peak_review_button.click()
+    dialog = page.peak_review_dialog
+    assert dialog.isVisible() and not dialog.isModal()
+    assert "仅试算" in dialog.summary.text() and "未保存" in dialog.location.text()
+    assert dialog.table.rowCount() == 2 and dialog.table.item(0, 4).text() == "0.53000"
+    assert "-2.00" in dialog.details.toPlainText()
+    main, residual = dialog.plot.current_figure().axes
+    np.testing.assert_allclose(main.lines[0].get_ydata(), [15, 212, 26])
+    np.testing.assert_allclose(main.lines[1].get_ydata(), [14, 214, 25])
+    np.testing.assert_allclose(main.lines[2].get_ydata(), [3, 3, 4])
+    np.testing.assert_allclose(residual.lines[-1].get_ydata(), [1, -2, 1])
+    dialog.table.setCurrentCell(1, 0)
+    main, residual = dialog.plot.current_figure().axes
+    np.testing.assert_allclose(main.lines[0].get_xdata(), [46, 46.5, 47])
+    np.testing.assert_allclose(residual.lines[-1].get_ydata(), [-1, -3, 2])
+    assert "单线峰宽缺失" in dialog.details.toPlainText() and dialog.table.item(1, 6).text() == "—"
+    page.candidates.setCurrentCell(3, 0)
+    assert page.peak_review_dialog is None and not page.peak_review_button.isEnabled()
+    assert page.open_peak_review(show=False) is None
+
+
+def test_compare_selected_samples_in_background(qtbot, monkeypatch, calibration_run):
+    parent_thread = threading.get_ident()
+    calls = []
+    root = calibration_run["directory"]
+    paths = [root / "A.txt", root / "B.txt"]
+    row = dict(sample="A", path=str(paths[0]), status="仅试算 · 部分覆盖",
+               scan_range=[5, 85], overlap=[10, 70], coverage_pct=75, point_count=801,
+               inside_points=601, below_points=50, above_points=150, support_range=[20, 62],
+               inside_peaks=[21.5], outside_peaks=[7.5, 78.2], differences=["狭缝不同"],
+               optics_mismatch=True, matches=["靶材 Cu"], missing=["标样电压未知"], warnings=["勿外推"], error="")
+    invalid = dict(sample="B", path=str(paths[1]), status="读取失败", error="缺少有效点")
+
+    def compare(completed, candidate, samples, output, *, progress, cancelled, cancel_exception):
+        assert threading.get_ident() != parent_thread
+        assert not cancelled() and cancel_exception is Cancelled
+        calls.append((completed, candidate, samples, output))
+        progress(90, "整理适用性结果")
+        return {"directory": root / "review", "rows": [row, invalid]}
+
+    monkeypatch.setattr("core.calibration_review.compare_patterns", compare)
+    monkeypatch.setattr("gui.pages.refinement_page.QFileDialog.getOpenFileNames",
+                        lambda *args: ([str(path) for path in paths], ""))
+    page = RefinementPage(calibration=True)
+    qtbot.addWidget(page)
+    page.output.setText(str(root))
+    page._display(calibration_run)
+    page.candidates.setCurrentCell(0, 0)
+    assert not page.applicability_button.isEnabled()
+    page.candidates.setCurrentCell(2, 0)
+    page.applicability_button.click()
+    assert page.busy
+    qtbot.waitUntil(lambda: not page.busy)
+    assert not page.error.text()
+    assert calls == [(calibration_run, calibration_run["candidates"][2], paths, root)]
+    assert page.completed is calibration_run and page.applicability_result["rows"] == [row, invalid]
+    dialog = page.applicability_dialog
+    assert dialog.isVisible() and not dialog.isModal()
+    assert dialog.table.rowCount() == 2 and dialog.table.item(0, 3).text() == "75.00%"
+    assert dialog.table.item(0, 5).text() == "2" and dialog.table.item(0, 7).text() == row["status"]
+    assert all(text in dialog.details.toPlainText() for text in
+               ["801", "601", "20.000", "62.000", "21.5000°", "78.2000°", "狭缝不同", "靶材 Cu", "标样电压未知", "勿外推"])
+    dialog.table.setCurrentCell(1, 0)
+    assert "缺少有效点" in dialog.details.toPlainText() and "狭缝不同" not in dialog.details.toPlainText()
+    page.compare_samples(paths, show=False)
+    qtbot.waitUntil(lambda: not page.busy)
+    assert page.applicability_dialog is not dialog and not page.applicability_dialog.isVisible()

@@ -77,7 +77,7 @@ def main():
     try:
         configure_logging()
         install_error_reporting()
-        if len(sys.argv) in (3, 6) and sys.argv[1] == "--self-test":
+        if (len(sys.argv) == 3 or len(sys.argv) >= 6) and sys.argv[1] == "--self-test":
             from gui.packaging_smoke import run_smoke
             return run_smoke(app, Path(sys.argv[2]), sys.argv[3:])
         from gui.main_window import MainWindow

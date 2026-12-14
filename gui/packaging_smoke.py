@@ -17,6 +17,8 @@ def run_smoke(app, output, refinement_inputs=()):
     from gui.controllers.export_controller import export_figure
     from gui.main_window import MainWindow
     output = Path(output).resolve()
+    sample_paths = refinement_inputs[3:]
+    refinement_inputs = refinement_inputs[:3]
     output.mkdir(parents=True, exist_ok=True)
     report = {"status": "started", "user_data_root": str(user_data_root())}
     from gui.controllers.settings_controller import SettingsStore, defaults
@@ -393,6 +395,14 @@ def run_smoke(app, output, refinement_inputs=()):
                     raise RuntimeError("峰宽曲线或标定预览无效。")
                 report["calibration"] = dict(directory=str(folder), W=item["widths"]["W"],
                                              peaks=item["peak_count"], rwp=item["rwp"], instrument=str(inst))
+                review = calibration.open_peak_review(show=False)
+                if not review or review.table.rowCount() != item["peak_count"] or not (folder / item["peak_review_file"]).is_file():
+                    raise RuntimeError("标定逐峰表和标样峰数不匹配。")
+                for index in range(review.table.rowCount()):
+                    review.table.setCurrentCell(index, 0)
+                    if not review.details.toPlainText() or review.plot.current_figure() is None:
+                        raise RuntimeError("逐峰复核无法显示曲线和残差。")
+                report["calibration"]["peak_review"] = item["peak_review_file"]
                 refinement = window.refinement
                 refinement.file.setText(calibration.file.text())
                 refinement.cif.setText(calibration.cif.text())
@@ -418,6 +428,24 @@ def run_smoke(app, output, refinement_inputs=()):
                     raise RuntimeError("重新载入标定参数后无法复现固定晶胞拟合。")
                 report["gsas"] = {"directory": str(folder), "points": refinement.completed["record"]["points"],
                                   "rwp": [row["rwp"] for row in refinement.completed["candidates"]]}
+                if sample_paths:
+                    window.show_page("xrd.calibrate")
+                    window.calibration.compare_samples(sample_paths, show=False)
+                    phase = "calibration-coverage"
+                    return
+                phase = "done"
+            elif phase == "calibration-coverage":
+                calibration = window.calibration
+                result = calibration.applicability_result
+                dialog = calibration.applicability_dialog
+                if not result or result["status"] != "success" or dialog.table.rowCount() != len(sample_paths):
+                    raise RuntimeError(calibration.error.text() or "未生成全部样品的适用性对照。")
+                for index, row in enumerate(result["rows"]):
+                    dialog.table.setCurrentCell(index, 0)
+                    if row["sample"] not in dialog.details.toPlainText():
+                        raise RuntimeError("样品适用性详情与选择不一致。")
+                report["applicability"] = dict(directory=str(result["directory"]), samples=len(result["rows"]),
+                                              coverage_pct=[r["coverage_pct"] for r in result["rows"]])
                 phase = "done"
             if phase == "done":
                 report["status"] = "success"
