@@ -71,10 +71,16 @@ def _max_correlation(cov):
     return {"percent": float(corr[i, j] * 100), "parameters": [str(cov["varyList"][k]) for k in (i, j)]}
 
 
-def _refine(project, cell, zero):
+def _refine(project, cell, zero, terms=(), max_passes=4):
     project.phases()[0].set_refinements({"Cell": cell})
-    project.histograms()[0].data["Instrument Parameters"][0]["Zero"][2] = zero
-    for count in range(1, 5):
+    instrument = project.histograms()[0].data["Instrument Parameters"][0]
+    instrument["Zero"][2] = zero
+    for key in ("U", "V", "W", "X", "Y", "Z"):
+        if key in instrument:
+            instrument[key][2] = key in terms
+        elif key in terms:
+            raise ValueError(f"缺少峰形参数 {key}。")
+    for count in range(1, max_passes + 1):
         # 原生 refine 可能只打印失败。先清掉继承的协方差，防止误读父项目指标。
         project.data["Covariance"]["data"] = {}
         project.refine(makeBack=False)
@@ -146,7 +152,7 @@ def _collect(project, stem, source):
                 gpx=f"{stem}.gpx", profile=filename, warnings=warnings)
 
 
-def run(root, instrument):
+def run(root, instrument, mode="refine"):
     if root:
         sys.path.insert(0, root)
     from GSASII import GSASIIpath
@@ -157,19 +163,40 @@ def run(root, instrument):
     phase = _create_project(gsas, instrument, source, initial)
     engine = dict(python=platform.python_version(), gsas=GSASIIpath.getG2VersionInfo(), phase=phase,
                   background="chebyschev-1 (6)", profile="locked", cycles=8, max_passes=4)
+    plan = list(PLAN)
+    notices = []
+    calibration = mode != "refine"
+    if calibration:
+        # -I 隔离系统环境，只从随安装包提供的同目录载入标定模块。
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gsas_calibration as cal
+
+        plan.extend(cal.EXTRA_PLAN)
+        engine.update(profile="standard", calibration_mode=mode, calibration_max_passes=12)
     projects = {0: initial}
     candidates = []
-    for index, (stem, label, parent, cell, zero) in enumerate(PLAN, 1):
+    for index, (stem, label, parent, cell, zero) in enumerate(plan, 1):
         print(f"--- {stem} ---", flush=True)
         item = dict(name=label, id=stem, parent=parent, refine_cell=cell, refine_zero=zero)
+        terms = ()
+        if calibration:
+            role, terms = cal.BRANCHES.get(stem, ("geometry", ()))
+            item.update(calibration_role=role, released_widths=terms)
+            if role in ("lorentz", "angular"):
+                reason = cal.skip_reason(role, mode, candidates[2])
+                if reason:
+                    notices.append(reason)
+                    continue
         try:
             if parent not in projects:
                 raise ValueError("前置方案计算失败，已跳过。")
             path = initial.with_name(stem + ".gpx")
             shutil.copyfile(projects[parent], path)
             project = gsas.G2Project(str(path))
-            passes = _refine(project, cell, zero)
+            passes = _refine(project, cell, zero, terms, 12 if index >= 8 else 4)
             result = _collect(project, stem, source)
+            if calibration:
+                cal.assess(result, project, role, terms, mode, source, stem, candidates)
             json.dumps(result, allow_nan=False)
             item.update(result, status="success", passes=passes)
             projects[index] = path
@@ -177,7 +204,7 @@ def run(root, instrument):
             traceback.print_exc()
             item.update(status="failed", error=f"{type(exc).__name__}: {exc}", warnings=[], gpx=None, profile=None)
         candidates.append(item)
-    Path("results.json").write_text(json.dumps(dict(engine=engine, candidates=candidates),
+    Path("results.json").write_text(json.dumps(dict(engine=engine, candidates=candidates, notices=notices),
                                               ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
 
 

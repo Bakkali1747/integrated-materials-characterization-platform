@@ -20,6 +20,7 @@ from export.provenance import artifact_hashes, git_state
 
 RECORD = "refinement_record.json"
 KIND = "gsasii_single_phase_v1"
+CALIBRATION = "gsasii_instrument_calibration_v1"
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ class RefinementConfig:
     python: str
     gsas_dir: str
     calibrated: bool = False
+    calibration: bool = False
+    standard_confirmed: bool = False
 
 
 def engine_defaults():
@@ -78,6 +81,11 @@ def _snapshot(source, directory, kind, extensions):
 def _prepare(config, directory, record):
     record["cif"] = _snapshot(config.cif, directory, "结构 CIF", (".cif",))
     record["instrument"] = _snapshot(config.instrument, directory, "仪器参数", (".instprm", ".prm"))
+    header = (directory / record["instrument"]["file"]).read_bytes().splitlines()[0]
+    if b"IMCP-TRIAL" in header:
+        if config.calibrated:
+            raise ValueError("试算仪器文件不能声明为已标定。请取消勾选或提供已核实的仪器文件。")
+        record["warnings"].append("正在使用试算仪器参数，请勿作为正式校准依据。")
     data = read_xrd(config.path)
     x, y = data.frame[["two_theta_deg", "intensity"]].to_numpy(dtype=float).T
     if x[0] <= 0 or x[-1] >= 180:
@@ -88,12 +96,16 @@ def _prepare(config, directory, record):
                   points=len(x), range_deg=[x[0], x[-1]], sigma="sqrt(max(I,1)); zero counts excluded",
                   companion_sha256=data.metadata.get("companion_sha256"))
     record["warnings"].extend(data.warnings)
+    if b"IMCP-" in header:
+        bounds = re.search(rb"range=([0-9.]+),([0-9.]+)", header)
+        if bounds and (x[0] < float(bounds[1]) - 1e-6 or x[-1] > float(bounds[2]) + 1e-6):
+            record["warnings"].append("原始谱超出仪器参数的标定扫描范围，范围外的峰宽未经验证。")
     if np.any(y == 0):
         record["warnings"].append(f"GSAS-II 将 {int(np.sum(y == 0))} 个零计数点赋予零权重。")
     np.savetxt(directory / "pattern.xye", np.column_stack([x, y, np.sqrt(np.maximum(y, 1))]), fmt="%.17g")
 
 
-def _launch(python, root, directory, instrument, checkpoint):
+def _launch(python, root, directory, instrument, checkpoint, mode="refine"):
     script = resource_root() / "core" / "gsas_worker.py"
     env = os.environ.copy()
     base = Path(python).parent
@@ -101,7 +113,8 @@ def _launch(python, root, directory, instrument, checkpoint):
     env["PATH"] = os.pathsep.join([*(str(base / b) for b in bins), env.get("PATH", "")])
     env["MPLBACKEND"] = "Agg"
     env["MPLCONFIGDIR"] = str(directory.parent / ".mplconfig")
-    command = [python, "-I", "-X", "utf8", "-u", str(script), root, instrument]
+    command = [python, "-I", "-X", "utf8", "-u", str(script), root, instrument, mode]
+    steps = 6 if mode == "refine" else 10 if mode == "reference" else 9
     log_path = directory / "gsas.log"
     with log_path.open("wb") as log:
         with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
@@ -110,10 +123,10 @@ def _launch(python, root, directory, instrument, checkpoint):
             try:
                 last_step = 0
                 while process.poll() is None:
-                    stage = sum(1 for path in directory.glob("0[1-6]_*.gpx") if ".bak" not in path.name)
+                    stage = max((int(p.name[:2]) for p in directory.glob("[0-9][0-9]_*.gpx")), default=0)
                     if stage != last_step:
                         last_step = stage
-                        checkpoint(min(90, 15 + 12 * stage), f"GSAS-II 正在计算方案 {min(stage, 6)}/6")
+                        checkpoint(15 + 75 * stage // steps, f"GSAS-II 正在计算方案 {stage}/{steps}")
                     else:
                         checkpoint(None, None)
                     try:
@@ -146,12 +159,18 @@ def execute(config, *, progress=lambda percent, text: None, cancelled=lambda: Fa
     sample = Path(config.path).stem
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", sample)[:60].strip(" .")
     run_id = now.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:8]
-    directory = Path(config.output).resolve() / f"refinement_{name}" / run_id
+    prefix = "calibration" if config.calibration else "refinement"
+    directory = Path(config.output).resolve() / f"{prefix}_{name}" / run_id
     directory.mkdir(parents=True)
     record = dict(kind=KIND, sample=sample, run_id=run_id, status="started", software_version=__version__,
                   git=git_state(), started=now.isoformat(), raw_file=str(Path(config.path).resolve()),
                   python=python, gsas_dir=root, calibrated=config.calibrated, warnings=[], review="pending")
-    if not config.calibrated:
+    if config.calibration:
+        record.update(kind=CALIBRATION, calibration=True, standard_confirmed=config.standard_confirmed)
+        if not config.standard_confirmed:
+            record["warnings"].append("标样和采集条件尚未确认。仅试算，峰形可能包含标样本身的展宽。")
+        record["warnings"].append("导出的 Zero 可能包含装样偏差。换样时请核对高度和光路，限相同配置使用。")
+    elif not config.calibrated:
         record["warnings"].append("仪器参数未标定，仅供试算。请勿据此报告晶格常数、尺寸或微应变。")
     _write(directory, record)
 
@@ -167,7 +186,13 @@ def execute(config, *, progress=lambda percent, text: None, cancelled=lambda: Fa
         _prepare(config, directory, record)
         _write(directory, record)
         checkpoint(15, "正在启动本机 GSAS-II")
-        results = _launch(python, root, directory, record["instrument"]["file"], checkpoint)
+        args = python, root, directory, record["instrument"]["file"], checkpoint
+        if config.calibration:
+            mode = ("reference" if config.calibrated else "standard") if config.standard_confirmed else "trial"
+            results = _launch(*args, mode=mode)
+            record["warnings"].extend(results["notices"])
+        else:
+            results = _launch(*args)
         checkpoint(95, "核对精修结果与输出文件")
         candidates = results["candidates"]
         record.update(engine=results["engine"], candidates=candidates)
@@ -176,6 +201,11 @@ def execute(config, *, progress=lambda percent, text: None, cancelled=lambda: Fa
             raise RuntimeError(f"精修未产生有效结果。{failures[0]['error']}\n日志位于 {directory / 'gsas.log'}")
         if failures:
             record["warnings"].append(f"{len(failures)} 个方案计算失败，请查看各方案和日志。")
+        if config.calibration:
+            exports = [c["export_kind"] for c in candidates if c.get("instrument_file")]
+            record["calibration_status"] = ("candidate" if "candidate" in exports else "trial" if exports else "blocked")
+            if not exports:
+                record["warnings"].append("没有可用的仪器参数文件。请检查有效峰数、收敛性和峰形参数。")
         hashes = artifact_hashes(directory)
         hashes.pop(RECORD, None)
         record.update(status="success", artifacts_sha256=hashes, finished=datetime.now().astimezone().isoformat())
@@ -191,11 +221,31 @@ def execute(config, *, progress=lambda percent, text: None, cancelled=lambda: Fa
         raise
 
 
+def _artifact(directory, record, name, ext):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+" + re.escape(ext), name):
+        raise ValueError(f"精修文件路径异常。请检查 {name}。")
+    file = directory / name
+    if (file.resolve().parent != directory or not file.is_file()
+            or hashlib.sha256(file.read_bytes()).hexdigest() != record["artifacts_sha256"].get(name)):
+        raise ValueError(f"精修文件缺失或校验不符。请检查 {name}。")
+    return file
+
+
+def instrument_path(completed, candidate):
+    """点击复用时重新检查，避免载入后被修改的仪器文件传给新任务。"""
+    record = completed["record"]
+    if (record.get("kind") != CALIBRATION or candidate not in record["candidates"]
+            or candidate.get("status") != "success" or not candidate.get("instrument_file")):
+        raise ValueError("当前方案没有可复用的仪器文件。")
+    return _artifact(completed["directory"], record, candidate["instrument_file"], ".instprm")
+
+
 def load_completed_run(directory):
     """仅读取摘要和校验本地文件，不反序列化外部 GPX，也不执行保存的命令。"""
     directory = Path(directory).resolve()
     record = json.loads((directory / RECORD).read_text(encoding="utf-8"))
-    if (record.get("kind") != KIND or record.get("status") != "success"
+    if (record.get("kind") not in (KIND, CALIBRATION) or record.get("status") != "success"
+            or (record.get("kind") == CALIBRATION) != bool(record.get("calibration"))
             or not isinstance(record.get("sample"), str) or not isinstance(record.get("calibrated"), bool)
             or not isinstance(record.get("warnings"), list) or not isinstance(record.get("candidates"), list)
             or not any(row["status"] == "success" for row in record["candidates"])):
@@ -205,10 +255,22 @@ def load_completed_run(directory):
                 or not isinstance(item.get("error", ""), str)):
             raise ValueError("候选方案说明不完整。")
         if item["status"] == "failed":
-            if item.get("gpx") or item.get("profile"):
+            if item.get("gpx") or item.get("profile") or item.get("instrument_file") or item.get("fwhm_file"):
                 raise ValueError("失败方案不能作为精修结果载入。")
             continue
         values = [*item["cell"], item["rwp"], item["gof"], item["zero"], *item["bragg_deg"]]
+        if record.get("calibration"):
+            values.extend(item["widths"].values())
+            values.extend(item["width_esd"].values())
+            if item.get("zero_esd") is not None:
+                values.append(item["zero_esd"])
+            if item.get("instrument_file"):
+                if (item.get("calibration_role") not in ("fixed_cell", "lorentz", "angular")
+                        or item.get("export_kind") not in ("trial", "candidate") or item["refine_cell"]
+                        or (item["export_kind"] == "candidate" and (item["quality_issues"] or not record["standard_confirmed"]))):
+                    raise ValueError("标定候选的记录与输出状态不一致。")
+                _artifact(directory, record, item["instrument_file"], ".instprm")
+                _artifact(directory, record, item["fwhm_file"], ".csv")
         if item.get("max_shift_sigma") is not None:
             values.append(item["max_shift_sigma"])
         corr = item.get("max_correlation")
@@ -219,9 +281,5 @@ def load_completed_run(directory):
         if item["status"] != "success" or len(item["cell"]) != 7 or not all(math.isfinite(n) for n in values):
             raise ValueError("精修参数缺失或无效。")
         for key, ext in (("gpx", ".gpx"), ("profile", ".csv")):
-            file = directory / item[key]
-            if (not re.fullmatch(r"[A-Za-z0-9_]+" + re.escape(ext), item[key])
-                    or file.resolve().parent != directory or not file.is_file()
-                    or hashlib.sha256(file.read_bytes()).hexdigest() != record["artifacts_sha256"].get(item[key])):
-                raise ValueError(f"精修文件缺失、路径异常或校验不符。请检查 {item[key]}。")
+            _artifact(directory, record, item[key], ext)
     return {"directory": directory, "record": record, "candidates": record["candidates"]}

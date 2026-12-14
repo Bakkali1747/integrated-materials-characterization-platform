@@ -364,16 +364,44 @@ def run_smoke(app, output, refinement_inputs=()):
                     raise RuntimeError("厚度滑块验收失败")
                 report["optimizations"]="PASS: quick preview, lazy 3D, grid thickness, reference evidence, import preview"
                 if refinement_inputs:
-                    window.show_page("xrd.refine")
-                    refinement = window.refinement
-                    for field, path in zip((refinement.file, refinement.cif, refinement.instrument),
+                    window.show_page("xrd.calibrate")
+                    calibration = window.calibration
+                    for field, path in zip((calibration.file, calibration.cif, calibration.instrument),
                                            refinement_inputs, strict=True):
                         field.setText(str(Path(path).resolve()))
-                    refinement.output.setText(str(output / "gsas"))
-                    refinement.start_button.click()
-                    phase = "gsas-refinement"
+                    calibration.output.setText(str(output / "gsas"))
+                    calibration.start_button.click()
+                    phase = "gsas-calibration"
                     return
                 phase = "done"
+            elif phase == "gsas-calibration":
+                from core.refinement_service import instrument_path
+                from core.xrd import read_instrument_broadening
+                calibration = window.calibration
+                if not calibration.completed:
+                    raise RuntimeError(calibration.error.text() or "未返回峰形标定结果。")
+                folder = calibration.completed["directory"]
+                if not calibration.open_completed_run(folder):
+                    raise RuntimeError("标定结果重载失败。")
+                run = calibration.completed
+                item = run["candidates"][calibration.candidates.currentRow()]
+                if item["calibration_role"] != "fixed_cell" or item["export_kind"] != "trial":
+                    raise RuntimeError("未生成固定晶胞的试算参数。")
+                inst = instrument_path(run, item)
+                fwhm = read_instrument_broadening(folder / item["fwhm_file"])
+                if len(fwhm["points"]) != run["record"]["points"] or calibration.plot.current_figure() is None:
+                    raise RuntimeError("峰宽曲线或标定预览无效。")
+                report["calibration"] = dict(directory=str(folder), W=item["widths"]["W"],
+                                             peaks=item["peak_count"], rwp=item["rwp"], instrument=str(inst))
+                refinement = window.refinement
+                refinement.file.setText(calibration.file.text())
+                refinement.cif.setText(calibration.cif.text())
+                refinement.output.setText(str(output / "gsas"))
+                calibration.use_instrument_button.click()
+                if Path(refinement.instrument.text()) != inst or refinement.calibrated.isChecked():
+                    raise RuntimeError("带入仪器文件或试算标记错误。")
+                refinement.start_button.click()
+                phase = "gsas-refinement"
             elif phase == "gsas-refinement":
                 refinement = window.refinement
                 if not refinement.completed:
@@ -385,6 +413,9 @@ def run_smoke(app, output, refinement_inputs=()):
                     refinement.candidates.setCurrentCell(index, 0)
                     if candidate["status"] != "success" or refinement.plot.current_figure() is None:
                         raise RuntimeError(f"方案 {index + 1} 计算或图形复查失败。")
+                baseline = refinement.completed["candidates"][0]
+                if not math.isclose(baseline["rwp"], report["calibration"]["rwp"], rel_tol=1e-4):
+                    raise RuntimeError("重新载入标定参数后无法复现固定晶胞拟合。")
                 report["gsas"] = {"directory": str(folder), "points": refinement.completed["record"]["points"],
                                   "rwp": [row["rwp"] for row in refinement.completed["candidates"]]}
                 phase = "done"

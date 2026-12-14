@@ -1,7 +1,7 @@
 # 综合材料表征分析平台项目交接文档
 
-最后核对日期为 2026-12-13\
-当前版本为 `v0.30.0`\
+最后核对日期为 2026-12-14\
+当前版本为 `v0.31.0`\
 当前阶段：PRD Phase D 完成  
 主仓库：<https://github.com/Bakkali1747/integrated-materials-characterization-platform>
 
@@ -16,7 +16,8 @@
 ## 2. 当前交付状态
 
 - Git 默认分支：`main`
-- v0.30.0 接入外部 GSAS-II 单样品单相精修。安装包路径为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.30.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+- v0.31.0 新增 XRD 仪器峰形标定。安装包路径为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.31.0-win64.exe`，构建提交见安装目录 `_internal/build_info.json`。
+- v0.30.0 接入外部 GSAS-II 单样品单相精修，代码见 `0846f33`。
 
 ### v0.29.0 验证记录
 
@@ -53,7 +54,7 @@
 ### 3.0 类型化导航与比较/批量
 
 - 左侧导航树按电磁性能、VSM、XRD、S 参数分组，每组包含单样品分析、多样品比较、批量分析；类型默认折叠，点击标题展开。
-- 完整模式显示全部二级入口。日常模式保留电磁、VSM、XRD 单样品分析、XRD 单相精修与历史结果。
+- 完整模式显示全部二级入口。日常模式保留电磁、VSM、XRD 单样品分析、XRD 单相精修、仪器峰形标定与历史结果。
 - 电磁比较/批量沿用原有原始文件流程；VSM/XRD/S 参数比较基于已完成运行目录，批量扫描原始文件。
 - VSM 比较叠加归一化回滞线；XRD 比较叠加归一化图谱；S 参数比较叠加 S11/S21 dB。
 - 批量逐文件独立输出，失败隔离；`batch_record.json` 与 `sources.csv` 记录状态。
@@ -127,6 +128,7 @@ Project
 - 输出 `parsed_data.csv`、`xrd_peaks.csv/json`、`phase_matching.json`、图谱/参考相棒图与 DOCX/PDF 报告。
 - 可从 XRD Measurement 发起分析并自动登记 `xrd_peaks` AnalysisRun；未检测到峰时登记为 `NOT_COMPUTABLE`。
 - [单相精修](xrd.md#gsas-ii-单相精修)页面 `xrd.refine` 调用外部 GSAS-II，接收一张原始谱、单相 CIF 与常波长 X 射线仪器参数。一次比较六个精修方案，按 `refinement_record.json` 单独载入待复核结果。
+- [仪器峰形标定](xrd.md#仪器峰形标定)页面 `xrd.calibrate` 复用相同的 GSAS-II 环境。用户选定一组导出参数后可带入单相精修。样品谱和结构保持原值，校准状态清空。
 
 ### 3.5 S 参数
 
@@ -211,7 +213,9 @@ core/
 ├── vsm_service.py          VSM 运行、记录与产物
 ├── xrd.py                  XRD 解析、峰检测、Scherrer 与参考匹配
 ├── xrd_service.py          XRD 运行、记录与产物
-├── refinement_service.py   外部 GSAS-II 调用与单相精修记录
+├── refinement_service.py   外部 GSAS-II 调用、精修与标定记录、文件校验
+├── gsas_worker.py          由 GSAS-II 环境执行的精修任务
+├── gsas_calibration.py     标样峰形拟合与仪器参数导出
 ├── parser.py               CSV/Excel/MEMP 解析
 ├── validation.py           数据质量检查
 ├── electromagnetic.py      复电磁参数构造
@@ -331,6 +335,7 @@ output/releases/MaterialsCharacterizationPlatform-Setup-<版本>-win64.exe
 - VSM 的质量归一化只在显式提供质量时执行，不得使用默认质量。
 - XRD 峰分析在扫描网格上检测峰，只有 R²≥0.8 时采用局部 Pseudo-Voigt 拟合，否则保留半高插值。
 - GSAS-II 单相精修使用独立的原始计数、CIF 和仪器参数输入。校准状态需显式确认，候选需结合收敛、相关性和残差复核。
+- 峰形标定以固定标样晶胞的方案导出仪器文件，区分 `trial_` 试算和 `candidate_` 待复核候选。不能以程序执行成功或最低 Rwp 作为校准证明。Zero 可能包含装样偏差，半高宽估算限单线对称峰形和实测角度范围。
 - XRD 峰检测平滑只用于检测与初始 FWHM，原始强度与导出数据不得被平滑。
 - XRD 的 Scherrer 尺寸默认是表观尺寸；仪器展宽校正只在用户提供常数/曲线时启用，并采用 Gaussian 平方差假设。
 - 参考匹配与多相组合只是筛查，不是物相鉴定或定量相分析；不得据此宣称样品只含这些相。
@@ -346,7 +351,7 @@ output/releases/MaterialsCharacterizationPlatform-Setup-<版本>-win64.exe
 - VSM/XRD/S 参数比较目前以已完成运行目录为输入，未提供“直接添加原始文件并自动分析后比较”的一步式入口。
 - S 参数专用 DOCX/PDF 报告尚未实现；历史页对 S 参数记录只提供记录/图片/核验。
 - VSM 的 Lake Shore DAT 支持基于本项目真实文件观察结构；其他厂商/二进制 `.dat` 不解析。Minor loop、FORC、温度/角度序列和用户背景文件尚未实现。
-- XRD 支持显式文本格式（CSV/TXT/XY/DAT）与已观察结构的 Bruker RAW4。RAW4 直读依赖几何签名与尾部 float32 计数，其他版本或布局会拒绝或回退 TXT。GSAS-II 精修依赖单独安装的计算环境，限单样品单相。暂不支持 Kα2 剥离与内置 PDF 数据库。
+- XRD 支持显式文本格式（CSV/TXT/XY/DAT）与已观察结构的 Bruker RAW4。RAW4 直读依赖几何签名与尾部 float32 计数，其他版本或布局会拒绝或回退 TXT。单相精修与仪器峰形标定依赖本机单独安装的 GSAS-II 环境，限单样品、单相、常波长 X 射线粉末谱。暂不支持 Kα2 剥离与内置 PDF 数据库。
 - README 的部分历史章节仍保留旧测试数量或旧阶段描述，需要后续统一清理。
 - Windows 安装程序没有商业代码签名，可能显示“未知发布者”。
 - 冻结版已在当前开发机验收，但仍需在另一台干净 Windows 电脑验证兼容性。

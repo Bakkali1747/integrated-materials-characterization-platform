@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self.vsm = VsmPage()
         self.xrd = XrdPage()
         self.refinement = RefinementPage()
+        self.calibration = RefinementPage(calibration=True)
         self.sparameters = SParameterPage()
         self.comparison = ComparisonPage()
         self.batch = BatchPage()
@@ -105,7 +106,7 @@ class MainWindow(QMainWindow):
             "home": self.home, "workspace": self.workspace,
             "em.single": self.single, "em.compare": self.comparison, "em.batch": self.batch,
             "vsm.single": self.vsm, "vsm.compare": self.vsm_comparison, "vsm.batch": self.vsm_batch,
-            "xrd.single": self.xrd, "xrd.refine": self.refinement,
+            "xrd.single": self.xrd, "xrd.refine": self.refinement, "xrd.calibrate": self.calibration,
             "xrd.compare": self.xrd_comparison, "xrd.batch": self.xrd_batch,
             "sparameter.single": self.sparameters, "sparameter.compare": self.sparameter_comparison,
             "sparameter.batch": self.sparameter_batch,
@@ -113,7 +114,7 @@ class MainWindow(QMainWindow):
         }
         for page in self.pages.values():
             self.stack.addWidget(page)
-        self.task_pages = [self.single, self.vsm, self.xrd, self.refinement, self.sparameters, self.comparison,
+        self.task_pages = [self.single, self.vsm, self.xrd, self.refinement, self.calibration, self.sparameters, self.comparison,
                            self.batch, self.vsm_comparison, self.vsm_batch, self.xrd_comparison,
                            self.xrd_batch, self.sparameter_comparison, self.sparameter_batch,
                            self.history]
@@ -161,6 +162,20 @@ class MainWindow(QMainWindow):
         self.xrd.analysis_completed.connect(self.record_workspace_xrd_run)
         self.xrd.exports_saved.connect(self.record_workspace_exports)
         self.xrd.refine_button.clicked.connect(self.open_xrd_refinement)
+        self.refinement.calibration_button.clicked.connect(lambda: self.show_page("xrd.calibrate"))
+        self.calibration.instrument_selected.connect(self.use_calibration)
+
+        def sync_text(source, target):
+            def update(text):
+                # 避免回写正在编辑的输入框，保留光标位置和撤销记录。
+                if target.text() != text:
+                    target.setText(text)
+            source.textChanged.connect(update)
+
+        for name in ("python", "gsas_dir"):
+            sample, standard = getattr(self.refinement, name), getattr(self.calibration, name)
+            sync_text(sample, standard)
+            sync_text(standard, sample)
         self.show_page("home")
         self.statusBar().showMessage("就绪 · 缺失数据插值 OFF · 真实数据验证 PENDING")
         if settings_warning:
@@ -179,11 +194,20 @@ class MainWindow(QMainWindow):
         self.refinement.file.setText(self.xrd.file.text().strip())
         self.show_page("xrd.refine")
 
+    def use_calibration(self, instrument, trial):
+        """只带入复核过路径的仪器文件，保留样品输入，由用户独立确认适用性。"""
+        self.refinement.instrument.setText(instrument)
+        self.refinement.calibrated.setChecked(False)
+        self.refinement.error.clear()
+        self.show_page("xrd.refine")
+        self.statusBar().showMessage("已带入试算参数，不能视为已标定。" if trial else
+                                     "已带入候选参数，请核实样品和标样的测试条件是否一致。")
+
     def apply_preferences(self, values):
         self.settings.populate(values)
         for page in (self.single, self.comparison, self.batch):
             page.parameters.apply_defaults(values)
-        for page in (self.sparameters, self.vsm, self.xrd, self.refinement, self.vsm_comparison, self.vsm_batch,
+        for page in (self.sparameters, self.vsm, self.xrd, self.refinement, self.calibration, self.vsm_comparison, self.vsm_batch,
                      self.xrd_comparison, self.xrd_batch, self.sparameter_comparison,
                      self.sparameter_batch):
             if hasattr(page, "output"):

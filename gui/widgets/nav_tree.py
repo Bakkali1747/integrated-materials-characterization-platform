@@ -54,6 +54,7 @@ class NavigationTree(QTreeWidget):
                 child = self._add(child_label, f"{prefix}.{suffix}", parent)
                 if prefix == "xrd" and suffix == "single":
                     self._add("单相精修", "xrd.refine", parent)
+                    self._add("仪器峰形标定", "xrd.calibrate", parent)
                 if suffix != "single":
                     self.children.append(child)
             parent.setExpanded(False)

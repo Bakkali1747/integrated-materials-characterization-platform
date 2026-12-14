@@ -1,5 +1,7 @@
 """GSAS-II 页面测试使用预存的合成谱，不依赖外部引擎。"""
 
+import hashlib
+
 import numpy as np
 import pytest
 
@@ -95,3 +97,89 @@ def test_reopen_previews_saved_profile_without_ranking(qtbot, monkeypatch, run):
     page.candidates.setCurrentCell(0, 0)
     assert "无法载入谱线" in page.diagnostics.toPlainText()
     assert page.plot.current_figure() is None
+
+
+@pytest.fixture
+def calibration_run(run):
+    trial = run["directory"] / "trial.instprm"
+    trial.write_bytes(b"test instrument")
+    initial = dict(run["candidates"][0], id="01_scale_background", calibration_role="geometry",
+                   widths={"U": 1, "V": -1, "W": 3, "X": 0}, peak_count=7)
+    fixed = dict(initial, id="08_fixed_w", name="固定晶胞 W + 零点", calibration_role="fixed_cell",
+                 rwp=5.25, zero=.02, zero_esd=.001, widths={**initial["widths"], "W": 4.5},
+                 max_residual_fraction=.18763, max_residual_deg=28.48, fwhm_range_deg=[.10132, .10174],
+                 width_esd={"W": .1}, quality_issues=["待核实标样"], instrument_file=trial.name,
+                 fwhm_file="width.csv", export_kind="trial")
+    candidates = [initial, dict(initial, id="03_zero_only", name="释放零点", rwp=8),
+                  fixed, run["candidates"][2]]
+    run["record"].update(kind=refinement_service.CALIBRATION, calibration=True, standard_confirmed=False,
+                         candidates=candidates, artifacts_sha256={trial.name: hashlib.sha256(trial.read_bytes()).hexdigest()})
+    run["candidates"] = candidates
+    return run
+
+
+def test_calibration_trial_and_checked_transfer(qtbot, monkeypatch, calibration_run):
+    calls = []
+
+    def execute(config, **kwargs):
+        calls.append(config)
+        return calibration_run
+
+    monkeypatch.setattr(refinement_service, "execute", execute)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    for mode in ("full", "simple"):
+        window.set_ui_mode(mode)
+        assert window.navigation.is_page_visible("xrd.calibrate")
+    sample = window.refinement
+    sample.file.setText("sample.txt")
+    sample.cif.setText("sample.cif")
+    sample.python.setText("gsas/python.exe")
+    sample.calibrated.setChecked(True)
+    sample.calibration_button.click()
+    page = window.calibration
+    assert page in window.task_pages and window.stack.currentWidget() is page
+    assert page.python.text() == sample.python.text() and not page.file.text() and not page.cif.text()
+    page.gsas_dir.setText("GSASII")
+    assert sample.gsas_dir.text() == "GSASII"
+    for edit, value in ((page.file, "std.txt"), (page.cif, "std.cif"), (page.instrument, "first.instprm")):
+        page.standard_confirmed.setChecked(True)
+        page.calibrated.setChecked(True)
+        edit.setText(value)
+        assert not page.standard_confirmed.isChecked() and not page.calibrated.isChecked()
+    page.start_button.click()
+    qtbot.waitUntil(lambda: not page.busy)
+    assert calls[0].calibration and not calls[0].calibrated and not calls[0].standard_confirmed
+    assert page.candidates.currentRow() == 2 and page.candidates.item(2, 1).text() == "仅试算"
+    details = page.diagnostics.toPlainText()
+    assert "3 → 4.5 ± 0.1" in details and "-2.750 个百分点" in details
+    assert "18.76%" in details and "28.4800°" in details and "0.10132° – 0.10174°" in details
+    assert "待核实标样" in details and "width.csv" in details
+    page.candidates.setCurrentCell(0, 0)
+    assert not page.use_instrument_button.isEnabled() and not page.copy_instrument_button.isEnabled()
+    page.candidates.setCurrentCell(2, 0)
+    assert page.use_instrument_button.isEnabled() and page.copy_instrument_button.isEnabled()
+    page.use_instrument_button.click()
+    path = calibration_run["directory"] / "trial.instprm"
+    assert window.stack.currentWidget() is sample and sample.instrument.text() == str(path)
+    assert sample.file.text() == "sample.txt" and sample.cif.text() == "sample.cif"
+    assert not sample.calibrated.isChecked() and "试算" in window.statusBar().currentMessage()
+    sample.calibration_button.click()
+    path.write_bytes(b"changed")
+    page.use_instrument_button.click()
+    assert "校验" in page.error.text() and window.stack.currentWidget() is page
+
+
+def test_calibration_load_keeps_modes_and_approvals_separate(qtbot, monkeypatch, calibration_run):
+    calibration_run["record"]["standard_confirmed"] = True
+    calibration_run["candidates"][2].update(export_kind="candidate", quality_issues=[])
+    monkeypatch.setattr(refinement_service, "load_completed_run", lambda directory: calibration_run)
+    page = RefinementPage(calibration=True)
+    qtbot.addWidget(page)
+    assert page.open_completed_run(calibration_run["directory"])
+    assert not page.standard_confirmed.isChecked()
+    assert page.candidates.item(2, 1).text() == "候选待复核"
+    sample = RefinementPage()
+    qtbot.addWidget(sample)
+    assert not sample.open_completed_run(calibration_run["directory"])
+    assert "仪器峰形标定" in sample.error.text() and sample.completed is None

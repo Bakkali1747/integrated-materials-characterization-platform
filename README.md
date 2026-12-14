@@ -2,7 +2,7 @@
 
 开发者接手、架构、发布流程和后续路线见 [项目交接文档](docs/PROJECT_HANDOFF.md)。
 
-当前为 v0.30.0。打开“XRD 分析 → 单相精修”，可调用本机 GSAS-II 对一份原始粉末谱做单相 Rietveld 精修。运行前请准备晶体结构 CIF 和匹配的仪器参数文件，详见 [GSAS-II 单相精修](docs/xrd.md#gsas-ii-单相精修)。
+当前为 v0.31.0。打开“XRD 分析 → [仪器峰形标定](docs/xrd.md#仪器峰形标定)”，可调用本机 GSAS-II 处理标准粉末谱，估计零点和峰形参数。复核后可将选定的仪器参数文件带入[单相精修](docs/xrd.md#gsas-ii-单相精修)。
 
 平台以样品为中心管理电磁、VSM、XRD 和 S 参数数据。XRD 峰分析支持 Profile Data Ascii Dump TXT 和 Bruker RAW4，可选 SNIP 自动背景扣除、Pseudo-Voigt 拟合和 COD 物相筛查。
 
@@ -14,7 +14,7 @@
 
 现有电磁科学核心保持不变：分析缓存加入引擎版本，算法或解析语义升级后旧结果自动重算；Excel 列映射预览与正式解析使用相同工作表和表头行。默认“日常模式”，自动从同目录 S 参数夹具读取厚度 D；见 [界面主题](docs/ui_theme.md) 与 [日常流程](docs/daily_workflow.md)。CLI 与 GUI 共用分析服务，摘要、累计覆盖、验证状态和 `thickness_summary.csv` 由同一段代码生成；真实数据虚部定义与商业软件对照仍待外部验证。
 
-Windows 安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.30.0-win64.exe`，见 [客户端使用说明](docs/client_usage.md)。基础分析所需的 Python 已随客户端打包，单相精修需另装 GSAS-II。构建提交见安装目录 `_internal/build_info.json`。
+Windows 安装包为 `output/releases/MaterialsCharacterizationPlatform-Setup-0.31.0-win64.exe`，见 [客户端使用说明](docs/client_usage.md)。基础分析所需的 Python 已随客户端打包，单相精修和仪器峰形标定需另装 GSAS-II。构建提交见安装目录 `_internal/build_info.json`。
 
 启动桌面界面：`.\.venv\Scripts\python.exe run_gui.py`。新环境安装 `requirements-gui.txt`。具体步骤和阶段边界见 [GUI 使用说明](docs/gui_usage.md)。
 

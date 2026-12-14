@@ -1,10 +1,10 @@
-"""单样品、单相精修与已保存的 GSAS-II 候选结果复核。"""
+"""单样品单相精修、标样仪器峰形标定与 GSAS-II 候选结果复核。"""
 
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -72,9 +72,63 @@ def _format(value, precision):
     return "—" if value is None else f"{value:.{precision}f}"
 
 
+def _calibration_state(candidate):
+    if candidate["status"] != "success":
+        return "失败"
+    if candidate.get("instrument_file"):
+        return "候选待复核" if candidate.get("export_kind") == "candidate" else "仅试算"
+    if candidate.get("calibration_role") == "geometry":
+        return "几何对照"
+    if candidate.get("calibration_role") == "sensitivity":
+        return "敏感性"
+    return "无参数文件"
+
+
+def _calibration_summary(candidate):
+    lines = [f"{candidate['name']} · {_calibration_state(candidate)}"]
+    fraction, position = candidate.get("max_residual_fraction"), candidate.get("max_residual_deg")
+    if fraction is not None:
+        at = f"\n残差位置 2θ = {position:.4f}°" if position is not None else ""
+        lines.append(f"最大绝对残差 / 实测最大强度 {fraction:.2%}{at}")
+    limits = candidate.get("fwhm_range_deg")
+    if limits and len(limits) == 2:
+        lines.append(f"估计 FWHM {limits[0]:.5f}° – {limits[1]:.5f}°")
+    return "\n".join(lines)
+
+
+def _calibration_details(candidate, candidates):
+    """显示初始峰形和同为固定晶胞的对照，避免把不同自由度的变化混在一起。"""
+    notes = []
+    if candidate.get("instrument_file"):
+        notes.append(f"仪器参数 · {candidate['instrument_file']}")
+    if candidate.get("fwhm_file"):
+        notes.append(f"估计峰宽曲线 · {candidate['fwhm_file']}")
+    successful = {c.get("id"): c for c in candidates if c["status"] == "success"}
+    initial = successful.get("01_scale_background", {})
+    baselines = {"fixed_cell": "03_zero_only", "lorentz": "08_fixed_w", "angular": "08_fixed_w"}
+    baseline = successful.get(baselines.get(candidate.get("calibration_role"), ""))
+    if baseline:
+        delta = candidate["rwp"] - baseline["rwp"]
+        notes.append(f"对照方案 · {baseline['name']}\nRwp {baseline['rwp']:.3f}% → {candidate['rwp']:.3f}%"
+                     f"\n变化 {delta:+.3f} 个百分点")
+    before = {**initial.get("widths", {}), "零点 (°)": initial.get("zero")}
+    after = {**candidate.get("widths", {}), "零点 (°)": candidate["zero"]}
+    esds = {**candidate.get("width_esd", {}), "零点 (°)": candidate.get("zero_esd")}
+    lines = ["初始值 → 当前值（± 标准不确定度）" if initial else "当前值（± 标准不确定度）"]
+    for key, value in after.items():
+        original = f"{before[key]:.6g} → " if before.get(key) is not None else ""
+        uncertainty = f" ± {esds[key]:.3g}" if esds.get(key) is not None else ""
+        lines.append(f"{key}  {original}{value:.6g}{uncertainty}")
+    notes.append("\n".join(lines))
+    return notes
+
+
 class RefinementPage(TaskPage):
-    def __init__(self):
-        super().__init__("XRD 单相精修 · GSAS-II")
+    instrument_selected = Signal(str, bool)
+
+    def __init__(self, *, calibration=False):
+        super().__init__("XRD 仪器峰形标定 · GSAS-II" if calibration else "XRD 单相精修 · GSAS-II")
+        self.calibration = calibration
         inputs = QGridLayout()
         inputs.setColumnStretch(1, 1)
         inputs.setColumnStretch(4, 1)
@@ -92,26 +146,34 @@ class RefinementPage(TaskPage):
             return edit
 
         patterns = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_SUFFIXES))
-        self.file = field(0, 0, "原始谱", "2θ 与强度", f"XRD ({patterns})")
-        self.cif = field(0, 3, "单相结构", "晶体结构文件", "CIF (*.cif)")
+        self.file = field(0, 0, "标样原始谱" if calibration else "原始谱", "2θ 与强度", f"XRD ({patterns})")
+        self.cif = field(0, 3, "标样结构" if calibration else "单相结构", "晶体结构文件", "CIF (*.cif)")
         self.instrument = field(1, 0, "仪器参数", "与采集条件匹配的参数", "GSAS-II (*.instprm *.prm)")
-        self.output = field(1, 3, "输出目录", "精修结果的上级目录", initial=str(ROOT / "output"))
+        self.output = field(1, 3, "输出目录", "结果的上级目录", initial=str(ROOT / "output"))
         python, source = refinement_service.engine_defaults()
         self.python = field(2, 0, "Python", "安装了 GSAS-II 的解释器",
                             "Python (python*.exe);;所有文件 (*)", python)
         self.gsas_dir = field(2, 3, "GSAS-II", "可选，GSASII 目录或其父目录", initial=source)
 
         actions = QHBoxLayout()
-        self.calibrated = QCheckBox("仪器参数已用标样校准")
-        self.file.textChanged.connect(lambda: self.calibrated.setChecked(False))
-        self.instrument.textChanged.connect(lambda: self.calibrated.setChecked(False))
+        self.calibrated = QCheckBox("输入峰形已标定" if calibration else "仪器参数已用标样校准")
+        if calibration:
+            self.standard_confirmed = QCheckBox("已核实结构和测量条件，标样展宽可忽略")
+            self.standard_confirmed.setToolTip("未确认时仅作试算。更换谱、结构或仪器文件后请重新核实。")
+            self.calibrated.setToolTip("仅在输入峰形已标定、标样已确认且角度范围和峰数充分时试算 U/V/W。")
+            actions.addWidget(self.standard_confirmed)
+        for edit in (self.file, self.cif, self.instrument):
+            edit.textChanged.connect(self._reset_confirmation)
         actions.addWidget(self.calibrated)
         actions.addStretch()
-        self.start_button = QPushButton("开始精修")
+        if not calibration:
+            self.calibration_button = QPushButton("仪器峰形标定")
+            actions.addWidget(self.calibration_button)
+        self.start_button = QPushButton("开始标定" if calibration else "开始精修")
         self.start_button.setObjectName("primaryButton")
         self.start_button.clicked.connect(self.start_analysis)
         actions.addWidget(self.start_button)
-        load_button = QPushButton("载入已有精修…")
+        load_button = QPushButton("载入已有标定…" if calibration else "载入已有精修…")
         load_button.clicked.connect(self.choose_run)
         actions.addWidget(load_button)
         self.open_button = QPushButton("打开结果目录")
@@ -124,13 +186,26 @@ class RefinementPage(TaskPage):
         actions.addWidget(self.copy_button)
         self.layout.addLayout(actions)
 
-        self.status = QLabel("选择一份原始谱、一份单相 CIF 和仪器参数文件，或载入已有精修目录。")
+        self.status = QLabel("选择标样原始谱、标样 CIF 和初始仪器参数。标样条件未经确认时仅作试算。"
+                             if calibration else "选择一份原始谱、一份单相 CIF 和仪器参数文件，或载入已有精修目录。")
         self.status.setObjectName("sourceHint")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
-        self.layout.addWidget(self.status)
+        result_actions = QHBoxLayout()
+        result_actions.addWidget(self.status, 1)
+        if calibration:
+            self.copy_instrument_button = QPushButton("复制参数路径")
+            self.use_instrument_button = QPushButton("带入单相精修")
+            self.use_instrument_button.setToolTip("仅带入所选 .instprm 文件，保留样品谱与结构。请重新核实校准条件。")
+            self.copy_instrument_button.clicked.connect(lambda: self._select_instrument(copy=True))
+            self.use_instrument_button.clicked.connect(lambda: self._select_instrument(copy=False))
+            for button in (self.copy_instrument_button, self.use_instrument_button):
+                button.setEnabled(False)
+                result_actions.addWidget(button)
+        self.layout.addLayout(result_actions)
         self.candidates = QTableWidget(0, 8)
         self.candidates.setHorizontalHeaderLabels(
+            ["候选方案", "状态", "Rwp (%)", "GOF", "有效峰", "W", "X", "零点 (°)"] if calibration else
             ["候选方案", "状态", "Rwp (%)", "GOF", "a (Å)", "b (Å)", "c (Å)", "零点 (°)"])
         self.candidates.verticalHeader().hide()
         self.candidates.verticalHeader().setDefaultSectionSize(25)
@@ -145,18 +220,25 @@ class RefinementPage(TaskPage):
         self.plot.selector.hide()
         self.plot.set_placeholder("选择候选方案，查看实测谱、计算谱、背景和差值。")
         self.diagnostics = QTextBrowser()
-        self.diagnostics.setPlainText("复核提示\n\n检查峰位、峰形和差值曲线，并核实仪器校准条件。"
-                                      "仅凭最低 Rwp 无法确定最终方案。")
+        self.diagnostics.setPlainText(
+            "复核提示\n\n对照固定晶胞下的峰形和差值。输入峰形已标定、标样已确认且角度范围和峰数充分时，"
+            "另试算 U/V/W。请勿把试算参数作为校准结果。" if calibration else
+            "复核提示\n\n检查峰位、峰形和差值曲线，并核实仪器校准条件。仅凭最低 Rwp 无法确定最终方案。")
         review = QSplitter()
         review.addWidget(self.plot)
         review.addWidget(self.diagnostics)
-        review.setSizes([720, 230])
+        review.setSizes([640, 310] if calibration else [720, 230])
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.candidates)
         split.addWidget(review)
         split.setSizes([195, 265])
         split.setStretchFactor(1, 1)
         self.layout.addWidget(split, 1)
+
+    def _reset_confirmation(self):
+        self.calibrated.setChecked(False)
+        if self.calibration:
+            self.standard_confirmed.setChecked(False)
 
     def _browse(self, edit, label, filters):
         if filters:
@@ -179,12 +261,15 @@ class RefinementPage(TaskPage):
             instrument=Path(self.instrument.text().strip()), output=Path(self.output.text().strip()),
             python=self.python.text().strip(), gsas_dir=self.gsas_dir.text().strip(),
             calibrated=self.calibrated.isChecked(),
+            calibration=self.calibration,
+            standard_confirmed=self.calibration and self.standard_confirmed.isChecked(),
         )
         self.launch(lambda progress, cancelled: refinement_service.execute(
             config, progress=progress, cancelled=cancelled, cancel_exception=Cancelled), self._display)
 
     def choose_run(self):
-        directory = QFileDialog.getExistingDirectory(self, "选择精修结果目录", self.output.text())
+        title = "选择标定结果目录" if self.calibration else "选择精修结果目录"
+        directory = QFileDialog.getExistingDirectory(self, title, self.output.text())
         if directory:
             self.open_completed_run(directory)
 
@@ -193,8 +278,11 @@ class RefinementPage(TaskPage):
             return False
         try:
             result = refinement_service.load_completed_run(Path(directory))
+            if result["record"].get("calibration", False) != self.calibration:
+                target = "单相精修" if self.calibration else "仪器峰形标定"
+                raise ValueError(f"请在「{target}」页面载入这个目录。")
         except Exception as error:
-            self.show_error(f"无法载入精修结果：{error}")
+            self.show_error(f"无法载入结果：{error}")
             return False
         self._display(result)
         return True
@@ -205,25 +293,38 @@ class RefinementPage(TaskPage):
         self.open_button.setEnabled(True)
         record, candidates = result["record"], result["candidates"]
         first = next((i for i, c in enumerate(candidates) if c["status"] == "success"), None)
-        state = "计算完成，候选方案待复核" if first is not None else "没有成功的候选方案"
-        calibration = "已声明仪器校准" if record["calibrated"] else "未确认仪器校准"
+        if self.calibration:
+            # 优先展示固定晶胞下的 W + 零点；对照仍按原顺序保留。
+            first = next((i for i, c in enumerate(candidates)
+                          if c["status"] == "success" and c.get("calibration_role") == "fixed_cell"), first)
+            calibration = "已确认标样条件" if record.get("standard_confirmed") else "标样条件未确认"
+            files = [c.get("export_kind") for c in candidates if c.get("instrument_file")]
+            state = "候选参数待复核" if "candidate" in files else "仅试算" if files else "未生成参数文件"
+        else:
+            state = "计算完成，候选方案待复核" if first is not None else "没有成功的候选方案"
+            calibration = "已声明仪器校准" if record["calibrated"] else "未确认仪器校准"
         self.status.setText(f"当前结果  ·  {record['sample']}  ·  {calibration}  ·  {state}")
         self.status.setToolTip(str(result["directory"]))
         self.candidates.setRowCount(0)
         self.candidates.setRowCount(len(candidates))
         for row, candidate in enumerate(candidates):
-            state = "待复核" if candidate["status"] == "success" else "失败"
-            cell = candidate.get("cell") or [None] * 3
+            if self.calibration:
+                state = _calibration_state(candidate)
+                widths = candidate.get("widths", {})
+                params = [str(candidate.get("peak_count", "—")), _format(widths.get("W"), 5), _format(widths.get("X"), 5)]
+            else:
+                state = "待复核" if candidate["status"] == "success" else "失败"
+                cell = candidate.get("cell") or [None] * 3
+                params = [_format(v, 6) for v in cell[:3]]
             values = [candidate["name"], state, _format(candidate.get("rwp"), 3),
-                      _format(candidate.get("gof"), 3), *(_format(v, 6) for v in cell[:3]),
-                      _format(candidate.get("zero"), 5)]
+                      _format(candidate.get("gof"), 3), *params, _format(candidate.get("zero"), 5)]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
                 self.candidates.setItem(row, column, item)
-        # 仅按执行顺序预览，不按 Rwp 排序或指定最佳方案。
         if candidates:
             self.candidates.setCurrentCell(first if first is not None else 0, 0)
+            self.candidates.scrollToItem(self.candidates.currentItem(), QAbstractItemView.ScrollHint.PositionAtCenter)
         else:
             self.preview_candidate(-1)
         self.message.emit(self.status.text())
@@ -233,9 +334,16 @@ class RefinementPage(TaskPage):
         candidate = self.completed["candidates"][row] if row >= 0 else {}
         self.copy_button.setEnabled(bool(candidate.get("gpx")))
         notes = [candidate.get("name", ""), candidate.get("error")]
-        warnings = [*record.get("warnings", []), *candidate.get("warnings", [])]
+        if self.calibration:
+            available = bool(candidate.get("instrument_file")) and candidate["status"] == "success"
+            self.copy_instrument_button.setEnabled(available)
+            self.use_instrument_button.setEnabled(available)
+            if candidate.get("status") == "success":
+                notes[0] = _calibration_summary(candidate)
+                notes.extend(_calibration_details(candidate, self.completed["candidates"]))
+        warnings = [*candidate.get("quality_issues", []), *record.get("warnings", []), *candidate.get("warnings", [])]
         if warnings:
-            notes.append("复核提示\n" + "\n".join(f"• {warning}" for warning in warnings))
+            notes.insert(2, "复核提示\n" + "\n".join(f"• {warning}" for warning in dict.fromkeys(warnings)))
         if "converged" in candidate:
             convergence = "已收敛" if candidate["converged"] else "未报告收敛"
             shift = _format(candidate.get("max_shift_sigma"), 5)
@@ -260,6 +368,25 @@ class RefinementPage(TaskPage):
             self.plot.set_placeholder("该候选没有可用谱线。")
             self.plot.set_figures({})
         self.diagnostics.setPlainText("\n\n".join(note for note in notes if note))
+
+    def _select_instrument(self, *, copy):
+        row = self.candidates.currentRow()
+        if row < 0 or not self.completed:
+            return
+        candidate = self.completed["candidates"][row]
+        if not candidate.get("instrument_file"):
+            return
+        try:
+            path = refinement_service.instrument_path(self.completed, candidate)
+        except (OSError, ValueError, KeyError) as error:
+            self.show_error(f"无法使用仪器参数：{error}")
+            return
+        self.error.clear()
+        if copy:
+            QApplication.clipboard().setText(str(path))
+            self.message.emit(f"已复制参数路径 · {_calibration_state(candidate)}")
+        else:
+            self.instrument_selected.emit(str(path), candidate.get("export_kind") != "candidate")
 
     def copy_project_path(self):
         row = self.candidates.currentRow()
